@@ -1707,6 +1707,63 @@ def list_truss(system=None, layer=None):
             "total_pieces": len(items), "total_length": sum(p["length"] for p in items)}
 
 
+def dimension_plan(axis_a, axis_b, lamps, mode, side="left", offset=0.5, stack=0.2,
+                   center_x=0.0):
+    """Where to draw linear dimensions for the lamps of one truss. Pure.
+    axis_a/axis_b: the truss ends (x, y); lamps: [{x, y, label}]; mode:
+    from_start (each lamp from the start end, stacked), from_center (each
+    lamp from where the axis crosses x = center_x, stacked per side), chain
+    (start to first lamp, then lamp to lamp, one line). side picks the start
+    end: "left" = smaller x. Returns {"zero": [x, y], "dims": [...]}."""
+    import math
+    if mode not in ("from_start", "from_center", "chain"):
+        raise ValueError("unknown mode %r" % (mode,))
+    a, b = [float(axis_a[0]), float(axis_a[1])], [float(axis_b[0]), float(axis_b[1])]
+    if (a[0], a[1]) > (b[0], b[1]):
+        a, b = b, a                       # a is the end with the smaller x (then y)
+    if side == "right":
+        a, b = b, a
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if length < 1e-9:
+        raise ValueError("truss axis has no length")
+    u = (dx / length, dy / length)
+
+    projected = []
+    for l in lamps:
+        t = (l["x"] - a[0]) * u[0] + (l["y"] - a[1]) * u[1]
+        projected.append((t, [a[0] + t * u[0], a[1] + t * u[1]], l["label"]))
+    projected.sort(key=lambda p: p[0])
+
+    def dim(p1, p2, off, label):
+        return {"p1": [p1[0], p1[1]], "p2": [p2[0], p2[1]], "offset": off, "label": label,
+                "length": math.hypot(p2[0] - p1[0], p2[1] - p1[1])}
+
+    dims = []
+    if mode == "from_start":
+        zero = a
+        for i, (t, f, label) in enumerate(projected):
+            dims.append(dim(a, f, offset + i * stack, label))
+    elif mode == "chain":
+        zero = a
+        prev = a
+        for t, f, label in projected:
+            dims.append(dim(prev, f, offset, label))
+            prev = f
+    else:  # from_center
+        if abs(u[0]) < 1e-9:
+            raise ValueError("truss axis runs parallel to the centre line x = %g" % center_x)
+        tz = (center_x - a[0]) / u[0]
+        zero = [center_x, a[1] + tz * u[1]]
+        before = [p for p in projected if p[0] < tz - 1e-9]
+        after = [p for p in projected if p[0] > tz + 1e-9]
+        for i, (t, f, label) in enumerate(reversed(before)):   # nearest first on each side
+            dims.append(dim(zero, f, offset + i * stack, label))
+        for i, (t, f, label) in enumerate(after):
+            dims.append(dim(zero, f, offset + i * stack, label))
+    return {"zero": [zero[0], zero[1]], "dims": dims}
+
+
 # ---- lighting devices -------------------------------------------------------------
 # A Lighting Device is made the way Spotlight's insertion tool does it (live
 # 2026-11-17): place the fixture symbol, select it, run the "Convert to
