@@ -938,9 +938,25 @@ reverted; both censuses ended at their baselines.
   https://www.vectorworks.co.jp/develop/ScriptReference/Pages/Dimensions.html
   and https://developer.vectorworks.net/index.php/VS:LinearDim/ja. The only
   example there passes `dimType 0` with arrow/text codes 771/770.
-- `dimension_position` therefore uses `dimType=0, arrow=0, textFlag=0,
-  textOffset=0.0`: **unverified pending the live test** (check the arrow style
-  and that the dimension reads along the truss axis, not horizontally).
+- `dimension_position` uses `dimType=0, arrow=0, textFlag=0, textOffset=0.0`.
+  **Verified live 2026-11-28 on VW 2027 (German, Windows 11, blank document):**
+  normal linear dimensions with slash tick marks, text in the document's
+  dimension standard.
+- Live test plot: two "Lighting Pipe" objects (`vw_create_pio`, parameters
+  Name + TotalLength "8m") with 4 "USITT PAR LED" devices each (units 101-104,
+  x = -3.5 ... -0.5; pipe from x = -4 to 4 at y = 5). from_start gave 4 stacked
+  dimensions reading 0,50 / 1,50 / 2,50 / 3,50; chain 0,50 / 1,00 / 1,00 / 1,00
+  on one line; from_center zero [0.0, 5.0], 4 dimensions stacked to the left.
+  `vw_revert_last` removed all 4 each time. Class "Bemaßung" already
+  existed in the German template (class_created false).
+- A Lighting Pipe made by `vw_create_pio` has `GetBBox` [[0,0],[0,0]] and a zero
+  2D extent, so the axis comes from `GetSymLoc3D` + `GetSymRot` + the
+  `TotalLength` parameter (`POSITION_LENGTH_FIELDS`). `GetRField` returns it as
+  a German decimal-comma exponent string, "8,000000000000000e00m";
+  `_dim_to_doc` reads a comma as the decimal separator then.
+- Dimension text is 12 pt Arial at 1:100 (about 0.4 m in model space), so a
+  stack of 0.2 m made stacked texts overlap; the `stack` default is 0.6 m.
+- Truss runs (`list_truss` pieces) are supported but not yet live-tested.
 - `LinearDim` makes the object in the active layer and class; `LNewObj` returns
   it. `dimension_position` activates the lamps' layer and the dimension class
   for the calls and restores both in `finally`.

@@ -986,7 +986,8 @@ def vw_dimension_position(
     side: Annotated[Literal["left", "right"], _d("Which truss end is the start: left = smaller x.")] = "left",
     offset: Annotated[float, _d(f"Distance of the first dimension line from the truss in {_UNITS}.")] = 0.5,
     stack: Annotated[float, _d(f"Extra distance per stacked dimension line in {_UNITS} "
-                               "(from_start/from_center).")] = 0.2,
+                               "(from_start/from_center); 0.6 m suits 12 pt dimension "
+                               "text at 1:100.")] = 0.6,
     class_name: Annotated[str, _d("Class for the dimensions; created when missing.")] = "Bemaßung",
     document: Annotated[str | None, _d(_DOCUMENT)] = None,
 ) -> dict:
