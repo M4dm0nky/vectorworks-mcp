@@ -389,11 +389,11 @@ POSITION_PLUGINS = {
     "Truss": "Name",
 }
 # Plug-in name -> parameter holding the object's own length (None: unknown).
-# Live 2027-11-28: a Lighting Pipe made by vw_create_pio has a zero GetBBox, so
+# Live 2026-11-28: a Lighting Pipe made by vw_create_pio has a zero GetBBox, so
 # the axis comes from insertion point, rotation and this length.
 POSITION_LENGTH_FIELDS = {
     "Lighting Pipe": "TotalLength",
-    "Lighting Pipe Ladder": "TotalLength",
+    "Lighting Pipe Ladder": "TotalLength",  # assumed, not verified live
     "Light Position Obj": None,
     "Hanging Position": None,
     "Truss": None,
@@ -1477,7 +1477,9 @@ def _dim_to_doc(text):
     """A dimension field as read back in document units; 0 for blank. VW 2026
     returns feet-inches docs' dimension fields as feet in exponent notation
     ("8.000000000000002e00'", live 2026-11-17); mm, m, inches and 9'10" forms
-    are accepted too."""
+    are accepted too. A comma without a dot is a German decimal comma, unless
+    it looks like a thousands group (",ddd"): "1,250m" reads as 1250, but VW
+    emits 15-digit exponent forms, so that case does not arise."""
     import re
     t = _str(text).strip()
     if "," in t and "." not in t and not re.search(r",\d{3}(?!\d)", t):
@@ -1671,14 +1673,18 @@ def list_truss(system=None, layer=None):
             "total_pieces": len(items), "total_length": sum(p["length"] for p in items)}
 
 
-def dimension_plan(axis_a, axis_b, lamps, mode, side="left", offset=0.5, stack=0.2,
+def dimension_plan(axis_a, axis_b, lamps, mode, side="left", offset=0.5, stack=0.6,
                    center_x=0.0):
     """Where to draw linear dimensions for the lamps of one truss. Pure.
     axis_a/axis_b: the truss ends (x, y); lamps: [{x, y, label}]; mode:
     from_start (each lamp from the start end, stacked), from_center (each
     lamp from where the axis crosses x = center_x, stacked per side), chain
     (start to first lamp, then lamp to lamp, one line). side picks the start
-    end: "left" = smaller x. Returns {"zero": [x, y], "dims": [...]}."""
+    end: "left" = smaller x. Every dimension runs p1 -> p2 along the truss
+    direction. Dimensions shorter than 1e-9 (a lamp on the start point, two
+    lamps on one foot point, a lamp on the centre line in from_center) are
+    left out; stacking counts only the drawn ones.
+    Returns {"zero": [x, y], "dims": [...]}."""
     import math
     if mode not in ("from_start", "from_center", "chain"):
         raise ValueError("unknown mode %r" % (mode,))
@@ -1699,21 +1705,26 @@ def dimension_plan(axis_a, axis_b, lamps, mode, side="left", offset=0.5, stack=0
         projected.append((t, [a[0] + t * u[0], a[1] + t * u[1]], l["label"]))
     projected.sort(key=lambda p: p[0])
 
-    def dim(p1, p2, off, label):
-        return {"p1": [p1[0], p1[1]], "p2": [p2[0], p2[1]], "offset": off, "label": label,
-                "length": math.hypot(p2[0] - p1[0], p2[1] - p1[1])}
-
     dims = []
+
+    def add(p1, p2, off, label):
+        n = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        if n < 1e-9:
+            return False        # zero length: LinearDim would make nothing useful
+        dims.append({"p1": [p1[0], p1[1]], "p2": [p2[0], p2[1]], "offset": off, "label": label,
+                     "length": n})
+        return True
+
     if mode == "from_start":
         zero = a
-        for i, (t, f, label) in enumerate(projected):
-            dims.append(dim(a, f, offset + i * stack, label))
+        for t, f, label in projected:
+            add(a, f, offset + len(dims) * stack, label)
     elif mode == "chain":
         zero = a
         prev = a
         for t, f, label in projected:
-            dims.append(dim(prev, f, offset, label))
-            prev = f
+            if add(prev, f, offset, label):
+                prev = f
     else:  # from_center
         if abs(u[0]) < 1e-9:
             raise ValueError("truss axis runs parallel to the centre line x = %g" % center_x)
@@ -1722,9 +1733,9 @@ def dimension_plan(axis_a, axis_b, lamps, mode, side="left", offset=0.5, stack=0
         before = [p for p in projected if p[0] < tz - 1e-9]
         after = [p for p in projected if p[0] > tz + 1e-9]
         for i, (t, f, label) in enumerate(reversed(before)):   # nearest first on each side
-            dims.append(dim(zero, f, offset + i * stack, label))
+            add(f, zero, offset + i * stack, label)               # still along u: foot point -> zero
         for i, (t, f, label) in enumerate(after):
-            dims.append(dim(zero, f, offset + i * stack, label))
+            add(zero, f, offset + i * stack, label)
     return {"zero": [zero[0], zero[1]], "dims": dims}
 
 
@@ -1781,14 +1792,20 @@ def _position_axis(name):
         ux, uy = (lx - fx) / d, (ly - fy) / d
         hf, hl = first["length"] / 2.0, last["length"] / 2.0
         return ([fx - ux * hf, fy - uy * hf], [lx + ux * hl, ly + uy * hl], src)
+    if no_extent:
+        raise LookupError("position object %r found but has no usable extent and no length "
+                          "parameter, and no truss run carries the name" % name)
     return None
 
 
-def dimension_position(position, mode, side="left", offset=0.5, stack=0.6, class_name="Bema\u00dfung"):
+def dimension_position(position, mode, side="left", offset=0.5, stack=0.6, class_name=None):
     """Draw linear dimensions for the lamps hung on `position` (modes: see
-    dimension_plan). Needs a truss run or position object with that name.
-    All-or-nothing: the plan is computed before the first dimension is drawn;
-    they go on the lamps' layer in class `class_name` (created when missing)."""
+    dimension_plan; a lamp exactly on the centre line gets none in from_center).
+    Needs a truss run or position object with that name. The axis comes from a
+    truss run's pieces, a position object's own length and rotation, or its
+    extent (extent-based objects ignore rotation). All-or-nothing: the plan is
+    computed before the first dimension is drawn; they go on the lamps' layer
+    in class `class_name` (created when missing; None: the active class)."""
     axis = _position_axis(position)
     if axis is None:
         raise LookupError("no truss run or position object named %r in the document" % position)
@@ -1806,26 +1823,34 @@ def dimension_position(position, mode, side="left", offset=0.5, stack=0.6, class
         raise LookupError("no lighting devices with Position %r" % position)
     plan = dimension_plan(a, b, lamps, mode, side=side, offset=offset, stack=stack)
     prev_layer, prev_class = _str(vs.GetLName(vs.ActLayer())), _str(vs.ActiveClass())
-    class_created = class_name not in list_classes()
+    class_created = bool(class_name) and class_name not in list_classes()
     handles = []
     try:
         if layer and layer != prev_layer:
             _activate_layer(layer)
-        vs.NameClass(class_name)  # creates it when missing, makes it active
+        if class_name:
+            vs.NameClass(class_name)  # creates it when missing, makes it active
         try:
             for d in plan["dims"]:
+                # LinearDim is assumed atomic: it makes one dimension or raises. VS
+                # calls can also fail silently, then LNewObj answers an older
+                # object, so the handle is checked before it is trusted.
                 vs.LinearDim((d["p1"][0], d["p1"][1]), (d["p2"][0], d["p2"][1]), d["offset"],
                              0, 0, 0, 0.0)
-                handles.append(vs.LNewObj())
+                h = vs.LNewObj()
+                if _is_nil(h) or h in handles or vs.GetTypeN(h) != 63:  # 63: dimension
+                    raise RuntimeError("LinearDim created no dimension")
+                handles.append(h)
         except Exception:
             for h in handles:  # all-or-nothing: undo what this call drew
                 vs.DelObject(h)
             if class_created:
-                vs.NameClass(prev_class or "None")  # the class must not be active when deleted
+                # the class must not be active when deleted; "None" is "Keine" in German
+                vs.NameClass(prev_class or list_classes()[0])
                 vs.DelClass(class_name)
             raise
     finally:
-        if prev_class:
+        if class_name and prev_class:
             vs.NameClass(prev_class)
         if layer and layer != prev_layer and prev_layer:
             _activate_layer(prev_layer)

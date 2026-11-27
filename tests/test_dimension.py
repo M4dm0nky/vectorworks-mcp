@@ -51,11 +51,13 @@ def test_from_center_splits_both_sides_and_skips_a_lamp_on_the_axis(fake_vs):
     lamps = LAMPS + [lamp(0.0, 5.0, "104")]
     out = m.dimension_plan([-4.0, 5.0], [4.0, 5.0], lamps, "from_center", offset=0.5, stack=0.2)
     assert out["zero"] == [0.0, 5.0]
-    left = [d for d in out["dims"] if d["p2"][0] < 0]
+    left = [d for d in out["dims"] if d["p1"][0] < 0]
     right = [d for d in out["dims"] if d["p2"][0] > 0]
     assert [d["label"] for d in left] == ["103"] and left[0]["offset"] == 0.5
     assert [d["label"] for d in right] == ["101", "102"] and [d["offset"] for d in right] == [0.5, 0.7]
-    assert all(d["p1"] == [0.0, 5.0] for d in out["dims"])
+    assert left[0]["p1"] == [-2.0, 5.0] and left[0]["p2"] == [0.0, 5.0]     # runs along the axis
+    assert all(d["p1"][0] < d["p2"][0] for d in out["dims"])
+    assert all(d["p1"] == [0.0, 5.0] for d in right)
     assert "104" not in [d["label"] for d in out["dims"]]
 
 
@@ -73,6 +75,25 @@ def test_chain_runs_from_the_start_through_each_lamp(fake_vs):
     assert [round(d["length"], 6) for d in dims] == [2.0, 3.0, 2.0]
     assert all(d["offset"] == 0.5 for d in dims)
     assert dims[1]["p1"] == dims[0]["p2"]
+
+
+def test_every_dimension_runs_along_the_truss_direction(fake_vs):
+    m = load(fake_vs)
+    for mode in ("from_start", "from_center", "chain"):
+        for side in ("left", "right"):
+            out = m.dimension_plan([-4.0, 5.0], [4.0, 5.0], LAMPS, mode, side=side)
+            sign = 1 if side == "left" else -1
+            assert all(sign * (d["p2"][0] - d["p1"][0]) > 0 for d in out["dims"]), (mode, side)
+
+
+def test_zero_length_dimensions_are_skipped(fake_vs):
+    m = load(fake_vs)
+    twins = [lamp(1.0, 5.0, "1"), lamp(1.0, 5.4, "2"), lamp(-4.0, 5.0, "3"), lamp(3.0, 5.0, "4")]
+    chain = m.dimension_plan([-4.0, 5.0], [4.0, 5.0], twins, "chain")["dims"]
+    assert [d["label"] for d in chain] == ["1", "4"]          # 3 at the start, 2 on the foot point of 1
+    start = m.dimension_plan([-4.0, 5.0], [4.0, 5.0], twins, "from_start", stack=0.2)["dims"]
+    assert [d["label"] for d in start] == ["1", "2", "4"] and all(d["length"] > 0 for d in start)
+    assert [d["offset"] for d in start] == [0.5, 0.7, 0.9]     # stacking follows drawn dims only
 
 
 def test_rotated_axis_projects_lamps_onto_it(fake_vs):
@@ -126,13 +147,16 @@ class DimDoc:
         v.LinearDim = self._linear_dim
         v.DelObject = lambda h: self.deleted.append(h)
         v.DelClass = lambda name: self.deleted_classes.append(name)
-        v.LNewObj = lambda: 900 + len(self.dims)
+        self.new_obj = None                      # override what LNewObj answers
+        v.LNewObj = lambda: self.new_obj if self.new_obj is not None else 900 + len(self.dims)
 
     def _linear_dim(self, p1, p2, off, dt, ar, tf, to):
         if self.fail_on is not None and len(self.dims) + 1 == self.fail_on:
             raise RuntimeError("LinearDim failed")
         self.dims.append({"p1": p1, "p2": p2, "offset": off, "class": self.active_class,
                           "layer": self.active_layer})
+        self.objects[900 + len(self.dims)] = {"type": 63, "pio": "", "fields": {}, "xyz": [0, 0, 0],
+                                              "layer": self.active_layer, "size": [0, 0, 0]}
 
     def _name_class(self, name):
         if name not in self.classes:
@@ -239,6 +263,27 @@ def test_dimension_position_rolls_back_when_a_dimension_fails(fake_vs, dimdoc):
     assert dimdoc.active_layer == "Lampen" and dimdoc.active_class == "Keine"
 
 
+@pytest.mark.parametrize("stale", [901, 10, 0, "0"])
+def test_dimension_position_rolls_back_when_linear_dim_creates_nothing(fake_vs, dimdoc, stale):
+    # LinearDim fails silently: LNewObj answers the previous dimension (901, on the
+    # second call), an unrelated object (10, type 86) or nil (first call).
+    truss_plot(dimdoc)
+    m = load_doc(fake_vs, dimdoc)
+    real_dim = dimdoc._linear_dim
+    on_call = 2 if stale == 901 else 1
+
+    def dim(p1, p2, off, dt, ar, tf, to):
+        real_dim(p1, p2, off, dt, ar, tf, to)
+        if len(dimdoc.dims) == on_call:
+            dimdoc.new_obj = stale
+    fake_vs.LinearDim = dim
+    with pytest.raises(RuntimeError, match="LinearDim created no dimension"):
+        m.dimension_position("LX 1", "chain", class_name="Neu")
+    assert dimdoc.deleted == ([901] if stale == 901 else [])   # nothing journaled, nothing stray deleted
+    assert dimdoc.deleted_classes == ["Neu"]
+    assert dimdoc.active_layer == "Lampen" and dimdoc.active_class == "Keine"
+
+
 def test_dimension_position_rollback_keeps_an_existing_class(fake_vs, dimdoc):
     truss_plot(dimdoc)
     dimdoc.fail_on = 2
@@ -246,6 +291,19 @@ def test_dimension_position_rollback_keeps_an_existing_class(fake_vs, dimdoc):
     with pytest.raises(RuntimeError):
         m.dimension_position("LX 1", "chain", class_name="Bemaßung-alt")
     assert dimdoc.deleted == [901] and dimdoc.deleted_classes == []
+
+
+def test_dimension_position_without_class_name_uses_the_active_class(fake_vs, dimdoc):
+    truss_plot(dimdoc)
+    dimdoc.active_class = "Bemaßung-alt"
+    calls = []
+    orig = dimdoc._name_class
+    fake_vs.NameClass = lambda n: (calls.append(n), orig(n))[1]
+    m = load_doc(fake_vs, dimdoc)
+    out = m.dimension_position("LX 1", "chain")
+    assert out["class_created"] is False and calls == []
+    assert all(dm["class"] == "Bemaßung-alt" for dm in dimdoc.dims)
+    assert dimdoc.active_class == "Bemaßung-alt"
 
 
 def test_dimension_position_notes_a_position_object_without_extent(fake_vs, dimdoc):

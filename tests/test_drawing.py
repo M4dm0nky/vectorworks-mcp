@@ -1409,3 +1409,15 @@ def test_dimension_position_tool_journals_created_dims(monkeypatch, class_create
     if class_created:
         ops.append({"op": "class", "name": "Bemaßung"})
     assert out["journaled"] == ("vw_dimension_position", ops)
+
+
+def test_dimension_position_tool_defaults_to_the_active_class(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(drawing, "vw", lambda fn, **kw: seen.setdefault("call", (fn, kw)) and {
+        "document": "Plot.vwx", "position": "LX 1", "mode": "chain", "zero": [0, 0], "count": 1,
+        "created": ["u1"], "class_created": False, "layer": "Lampen", "notes": []})
+    monkeypatch.setattr(drawing, "_journal", lambda out, tool, ops: {**out, "journaled": (tool, ops)})
+    monkeypatch.setattr(drawing.app, "require_document", lambda d: None)
+    out = drawing.vw_dimension_position("LX 1", "chain")
+    assert seen["call"][1]["class_name"] is None
+    assert out["journaled"] == ("vw_dimension_position", [{"op": "created", "uuid": "u1"}])
