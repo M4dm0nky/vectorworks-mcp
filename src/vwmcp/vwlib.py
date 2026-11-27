@@ -1764,6 +1764,94 @@ def dimension_plan(axis_a, axis_b, lamps, mode, side="left", offset=0.5, stack=0
     return {"zero": [zero[0], zero[1]], "dims": dims}
 
 
+def _position_axis(name):
+    """(a, b, source) - the two ends of the position or truss run named `name`
+    in XY, or None. Position objects first (POSITION_PLUGINS except TrussItem),
+    then a truss run from list_truss whose system or positions carry the name.
+    A run's axis runs through its first and last piece centre, extended at each
+    end by half that piece's length; a single piece uses the longer bbox side."""
+    import math
+    for h in all_objects("(T=86)"):
+        plug = pio_name(h)
+        if plug == "TrussItem" or plug not in POSITION_PLUGINS:
+            continue
+        if _str(vs.GetRField(h, plug, POSITION_PLUGINS[plug])) != name:
+            continue
+        ext = _extent3d(h)
+        if not ext:
+            continue
+        c, s = ext["center"], ext["size"]
+        src = "position object %s" % plug
+        if s[0] >= s[1]:
+            return ([c[0] - s[0] / 2.0, c[1]], [c[0] + s[0] / 2.0, c[1]], src)
+        return ([c[0], c[1] - s[1] / 2.0], [c[0], c[1] + s[1] / 2.0], src)
+    for run in list_truss()["runs"]:
+        if run["system"] != name and name not in run.get("positions", []):
+            continue
+        pieces = run["pieces"]
+        src = "truss run %s" % run["system"]
+        if not pieces or pieces[0]["center"][0] is None or pieces[-1]["center"][0] is None:
+            continue
+        first, last = pieces[0], pieces[-1]
+        if len(pieces) == 1:
+            if not run.get("bbox"):
+                continue
+            (x0, y0), (x1, y1) = run["bbox"]
+            if x1 - x0 >= y1 - y0:
+                return ([x0, (y0 + y1) / 2.0], [x1, (y0 + y1) / 2.0], src)
+            return ([(x0 + x1) / 2.0, y0], [(x0 + x1) / 2.0, y1], src)
+        fx, fy = first["center"][0], first["center"][1]
+        lx, ly = last["center"][0], last["center"][1]
+        d = math.hypot(lx - fx, ly - fy) or 1.0
+        ux, uy = (lx - fx) / d, (ly - fy) / d
+        hf, hl = first["length"] / 2.0, last["length"] / 2.0
+        return ([fx - ux * hf, fy - uy * hf], [lx + ux * hl, ly + uy * hl], src)
+    return None
+
+
+def dimension_position(position, mode, side="left", offset=0.5, stack=0.2, class_name="Bema\u00dfung"):
+    """Draw linear dimensions for the lamps hung on `position` (modes: see
+    dimension_plan). Needs a truss run or position object with that name.
+    All-or-nothing: the plan is computed before the first dimension is drawn;
+    they go on the lamps' layer in class `class_name` (created when missing)."""
+    axis = _position_axis(position)
+    if axis is None:
+        raise LookupError("no truss run or position object named %r in the document" % position)
+    a, b, source = axis
+    lamps, layer = [], None
+    for h in lighting_devices():
+        if _str(vs.GetRField(h, LD, "Position")) != position:
+            continue
+        x, y, _z = vs.GetSymLoc3D(h)
+        label = _str(vs.GetRField(h, LD, "Unit Number")) or _str(vs.GetRField(h, LD, "Channel"))
+        lamps.append({"x": x, "y": y, "label": label})
+        if layer is None:
+            layer = _str(vs.GetLName(vs.GetLayer(h)))
+    if not lamps:
+        raise LookupError("no lighting devices with Position %r" % position)
+    plan = dimension_plan(a, b, lamps, mode, side=side, offset=offset, stack=stack)
+    prev_layer, prev_class = _str(vs.GetLName(vs.ActLayer())), _str(vs.ActiveClass())
+    class_created = class_name not in list_classes()
+    created = []
+    try:
+        if layer and layer != prev_layer:
+            _activate_layer(layer)
+        vs.NameClass(class_name)  # creates it when missing, makes it active
+        for d in plan["dims"]:
+            vs.LinearDim((d["p1"][0], d["p1"][1]), (d["p2"][0], d["p2"][1]), d["offset"],
+                         0, 0, 0, 0.0)
+            created.append(h_uuid(vs.LNewObj()))
+    finally:
+        if prev_class:
+            vs.NameClass(prev_class)
+        if layer and layer != prev_layer and prev_layer:
+            _activate_layer(prev_layer)
+    return {"document": current_document(), "position": position, "mode": mode,
+            "zero": plan["zero"], "count": len(created), "created": created,
+            "class_created": class_created, "layer": layer,
+            "notes": ["axis from " + source]}
+
+
 # ---- lighting devices -------------------------------------------------------------
 # A Lighting Device is made the way Spotlight's insertion tool does it (live
 # 2026-11-17): place the fixture symbol, select it, run the "Convert to

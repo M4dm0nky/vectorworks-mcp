@@ -142,6 +142,7 @@ Vectorworks restart. Claude Code users keep using the installer script.
 | `vw_insert_truss_run` with `vertical=True` | A ground-support tower: base plate, pieces stood on end, spindle on top |
 | `vw_insert_truss_path` | A truss shape (L, U, rectangle) from straights and matching corner pieces along a polyline, one linked system |
 | `vw_list_truss` | Truss inventory: runs grouped by system, pieces in order, total length and weight, broken links flagged |
+| `vw_dimension_position` | Linear dimensions for the lamps on one truss or position: from the start, from the stage centre line, or as a chain |
 | `vw_insert_hoists`, `vw_list_hoists` | Place Spotlight hoists at points with ID, location, function and hook height, data copied from the hoist symbol; rigging inventory with capacities |
 | `vw_insert_stage_decks` | Build a platform or riser from Spotlight Stage Deck objects: columns x rows of a deck size at a height, leg style, purpose |
 | `vw_insert_platform` | Platform and steps in one call: decks plus a flight of Stage Steps centred on a chosen edge, rails, class; one revertible step |
