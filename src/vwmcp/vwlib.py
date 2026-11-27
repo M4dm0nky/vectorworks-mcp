@@ -1834,7 +1834,7 @@ def _position_axis(name):
     return None
 
 
-def dimension_position(position, mode, side="left", offset=0.5, stack=0.2, class_name="Bema\u00dfung"):
+def dimension_position(position, mode, side="left", offset=0.5, stack=0.6, class_name="Bema\u00dfung"):
     """Draw linear dimensions for the lamps hung on `position` (modes: see
     dimension_plan). Needs a truss run or position object with that name.
     All-or-nothing: the plan is computed before the first dimension is drawn;

@@ -5,6 +5,14 @@ Dates are the day the batch was verified inside Vectorworks.
 
 ## Unreleased
 
+Dimensions
+
+- New tool `vw_dimension_position`: linear dimensions for the lamps on one
+  truss or position, in three modes (from_start, from_center, chain), one
+  revertible step (also removes a class it created). Live-tested on VW 2027
+  German with Lighting Pipes; truss runs (via `list_truss`) are supported but
+  not yet live-tested. Default `stack` 0.6 m suits 12 pt dimension text at 1:100.
+
 Windows: MCP Listen
 
 - New menu command **MCP Listen** (`vwmcp_bridge.listen()`). It opens a modal
