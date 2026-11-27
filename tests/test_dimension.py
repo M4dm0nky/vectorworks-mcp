@@ -90,3 +90,128 @@ def test_bad_inputs(fake_vs):
         m.dimension_plan([0, 0], [0, 0], LAMPS, "chain")
     with pytest.raises(ValueError):
         m.dimension_plan([0, 0], [1, 0], LAMPS, "sideways")
+
+
+class DimDoc:
+    """Fake vs for dimension_position: one truss run (two TrussItem pieces),
+    one position object, lamps, layers/classes, LinearDim calls recorded."""
+
+    def __init__(self, vs):
+        self.vs = vs
+        self.dims = []
+        self.objects = {}
+        self.active_layer, self.active_class = "Lampen", "Keine"
+        self.classes = ["Keine", "Bemaßung-alt"]
+        self.next = 10
+        v = vs
+        v.GetFName = lambda: "Plot.vwx"
+        v.ForEachObject = self._for_each
+        v.GetTypeN = lambda h: self.objects[h]["type"]
+        v.GetParametricRecord = lambda h: ("rec", self.objects[h].get("pio", ""))
+        v.GetName = lambda rec: rec[1] if isinstance(rec, tuple) else ""
+        v.GetRField = lambda h, rec, f: str(self.objects[h]["fields"].get(f, ""))
+        v.GetSymLoc3D = lambda h: tuple(self.objects[h]["xyz"])
+        v.GetLName = lambda lh: lh
+        v.GetLayer = lambda h: self.objects[h]["layer"]
+        v.GetLayerByName = lambda name: name if name in ("Lampen", "Truss") else 0
+        v.ActLayer = lambda: self.active_layer
+        v.Layer = lambda name: setattr(self, "active_layer", name)
+        v.ActiveClass = lambda: self.active_class
+        v.NameClass = self._name_class
+        v.ClassNum = lambda: len(self.classes)
+        v.ClassList = lambda i: self.classes[i - 1]
+        v.LinearDim = lambda p1, p2, off, dt, ar, tf, to: self.dims.append(
+            {"p1": p1, "p2": p2, "offset": off, "class": self.active_class, "layer": self.active_layer})
+        v.LNewObj = lambda: 900 + len(self.dims)
+
+    def _name_class(self, name):
+        if name not in self.classes:
+            self.classes.append(name)
+        self.active_class = name
+
+    def add(self, type_, pio, fields, xyz, layer, size=(2.0, 0.3, 0.3)):
+        h = self.next
+        self.next += 1
+        self.objects[h] = {"type": type_, "pio": pio, "fields": fields, "xyz": list(xyz),
+                           "layer": layer, "size": list(size)}
+        return h
+
+    def _for_each(self, cb, criteria):
+        for h in list(self.objects):
+            o = self.objects[h]
+            if "PON=" in criteria and o["pio"] != criteria.split("'")[1]:
+                continue
+            if "T=86" in criteria and o["type"] != 86:
+                continue
+            cb(h)
+
+
+@pytest.fixture
+def dimdoc(fake_vs):
+    return DimDoc(fake_vs)
+
+
+def load_doc(fake_vs, d):
+    m = load(fake_vs)
+    m._extent3d = lambda h: {"center": d.objects[h]["xyz"], "size": d.objects[h]["size"]}
+    m.h_uuid = lambda h: "uuid-%d" % h
+    m.obj_info = lambda h: {"uuid": "uuid-%d" % h, "class": "Truss", "layer": d.objects[h]["layer"]}
+    m._dim_to_doc = lambda text: float(str(text).replace("m", "") or 0)
+    m.current_document = lambda: "Plot.vwx"
+    return m
+
+
+def truss_plot(d):
+    d.add(86, "TrussItem", {"TrussSystem": "LX 1", "PositionName": "LX 1", "Length": "4", "Symbol": "T",
+                            "Type": "", "ItemType": "", "Weight": "0", "C_START_UUID": ""},
+          (-2.0, 5.0, 6.0), "Truss", size=(4.0, 0.3, 0.3))
+    d.add(86, "TrussItem", {"TrussSystem": "LX 1", "PositionName": "LX 1", "Length": "4", "Symbol": "T",
+                            "Type": "", "ItemType": "", "Weight": "0", "C_START_UUID": "uuid-10"},
+          (2.0, 5.0, 6.0), "Truss", size=(4.0, 0.3, 0.3))
+    for x, unit in ((-3.0, "101"), (0.5, "102"), (3.5, "103")):
+        d.add(86, "Lighting Device", {"Position": "LX 1", "Unit Number": unit, "Channel": unit},
+              (x, 5.05, 5.8), "Lampen")
+
+
+def test_dimension_position_from_a_truss_run(fake_vs, dimdoc):
+    truss_plot(dimdoc)
+    m = load_doc(fake_vs, dimdoc)
+    out = m.dimension_position("LX 1", "from_start", offset=0.5, stack=0.2, class_name="Bemaßung")
+    assert out["count"] == 3 and len(out["created"]) == 3 and out["created"][0] == "uuid-901"
+    assert out["zero"] == [-4.0, 5.0]                      # first piece centre -2 minus half length 2
+    assert out["class_created"] is True and "Bemaßung" in dimdoc.classes
+    assert all(dm["class"] == "Bemaßung" and dm["layer"] == "Lampen" for dm in dimdoc.dims)
+    assert [round(dm["p2"][0] - dm["p1"][0], 6) for dm in dimdoc.dims] == [1.0, 4.5, 7.5]
+    assert dimdoc.active_layer == "Lampen" and dimdoc.active_class == "Keine"   # restored
+
+
+def test_dimension_position_from_a_position_object(fake_vs, dimdoc):
+    dimdoc.add(86, "Light Position Obj", {"Position Name": "FOH"}, (0.0, -8.0, 4.0), "Truss",
+               size=(6.0, 0.2, 0.2))
+    dimdoc.add(86, "Lighting Device", {"Position": "FOH", "Unit Number": "1", "Channel": "1"},
+               (-1.0, -8.0, 4.0), "Lampen")
+    m = load_doc(fake_vs, dimdoc)
+    out = m.dimension_position("FOH", "chain")
+    assert out["zero"] == [-3.0, -8.0] and out["count"] == 1
+
+
+def test_dimension_position_single_truss_piece_uses_its_bbox(fake_vs, dimdoc):
+    dimdoc.add(86, "TrussItem", {"TrussSystem": "LX 2", "PositionName": "LX 2", "Length": "4", "Symbol": "T",
+                                 "Type": "", "ItemType": "", "Weight": "0", "C_START_UUID": ""},
+               (0.0, 5.0, 6.0), "Truss", size=(4.0, 0.3, 0.3))
+    dimdoc.add(86, "Lighting Device", {"Position": "LX 2", "Unit Number": "1", "Channel": "1"},
+               (1.0, 5.0, 5.8), "Lampen")
+    m = load_doc(fake_vs, dimdoc)
+    assert m.dimension_position("LX 2", "chain")["zero"] == [-2.0, 5.0]
+
+
+def test_dimension_position_errors(fake_vs, dimdoc):
+    m = load_doc(fake_vs, dimdoc)
+    with pytest.raises(LookupError, match="LX 9"):
+        m.dimension_position("LX 9", "chain")
+    truss_plot(dimdoc)
+    for h in [h for h, o in dimdoc.objects.items() if o["pio"] == "Lighting Device"]:
+        del dimdoc.objects[h]
+    with pytest.raises(LookupError, match="no lighting devices"):
+        m.dimension_position("LX 1", "chain")
+    assert dimdoc.dims == []

@@ -974,3 +974,29 @@ def vw_insert_stage_steps(
         out["class"] = class_name
     out.update(vw("object_extents", uuids=[out["uuid"]])[0])
     return out
+
+
+@mcp.tool(annotations=WRITE)
+def vw_dimension_position(
+    position: Annotated[str, _d("Position name as on the devices and the truss/position object.")],
+    mode: Annotated[Literal["from_start", "from_center", "chain"], _d(
+        "from_start: one dimension per lamp from the start end, stacked; from_center: from where the "
+        "truss crosses the stage centre line x=0, stacked per side; chain: start to first lamp, then "
+        "lamp to lamp.")],
+    side: Annotated[Literal["left", "right"], _d("Which truss end is the start: left = smaller x.")] = "left",
+    offset: Annotated[float, _d(f"Distance of the first dimension line from the truss in {_UNITS}.")] = 0.5,
+    stack: Annotated[float, _d(f"Extra distance per stacked dimension line in {_UNITS} "
+                               "(from_start/from_center).")] = 0.2,
+    class_name: Annotated[str, _d("Class for the dimensions; created when missing.")] = "Bemaßung",
+    document: Annotated[str | None, _d(_DOCUMENT)] = None,
+) -> dict:
+    """Draw linear dimensions for the lamps hung on one truss or position: from the truss start, from the stage centre line, or as a chain.
+    Needs a truss run (vw_list_truss) or a position object with that name;
+    lamps are matched by their Position field. All-or-nothing; one revertible
+    step (vw_revert_last deletes the dimensions). Returns {position, mode,
+    zero: [x, y], count, created: [uuid], class_created, layer, notes}."""
+    app.require_document(document)
+    out = vw("dimension_position", position=position, mode=mode, side=side, offset=offset,
+             stack=stack, class_name=class_name)
+    return _journal(out, "vw_dimension_position",
+                    [{"op": "created", "uuid": u} for u in out["created"]])

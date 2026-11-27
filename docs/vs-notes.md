@@ -913,3 +913,34 @@ reverted; both censuses ended at their baselines.
   same plot: 214 no_gdtf, 2 gdtf_unlinked, 106 unpatched, 34 address_shared,
   6 address_overlap, 44 no_position, 81 position_without_object, 8
   symbol_without_3d (same numbers as 2026 apart from Fixture ID).
+
+## Live findings 2026-11-27 (Windows, 2027 German)
+
+- Vectorworks 2027 32.1.0, German, Windows 11: `GDTF Fixture Type ID` and
+  `GDTF Fixture Custom ID` are "0" on all 247 GDTF devices while `GDTF Fixture
+  Mode` (e.g. "Mode 1 - Standard 16 bit.Robin Forte") and `Num Channels` (54)
+  are set. `vw_mvr_check` therefore skips `gdtf_unlinked` for such a document.
+- The document has no `Fixture ID` field, only `FixtureID`, which holds the
+  fixture type name (as on the BL plot).
+- `ForEachObject` with criteria and a direct `FLayer/FInLayer/NextObj` walk
+  both return the same 273 devices, including ones on invisible layers.
+
+## Dimensions
+
+- `vs.LinearDim(startPt, endPt, offsetDistance, dimType, arrow, textFlag, textOffset)`
+  (signature from the live 2027 docstrings in `src/vwmcp/data/vs_api_2027.json`).
+  Documented as: `offsetDistance` distance of the dimension line from the
+  measured points; `dimType` dimension type flag; `arrow` arrowhead style flag;
+  `textFlag` text style flag; `textOffset` distance between dimension line and
+  text. The numeric bit codes live in the VectorScript Appendix (`#lindim`),
+  which could not be fetched (developer.vectorworks.net answers 403; the
+  vectorworks.co.jp appendix redirects). Sources checked 2026-11-28:
+  https://www.vectorworks.co.jp/develop/ScriptReference/Pages/Dimensions.html
+  and https://developer.vectorworks.net/index.php/VS:LinearDim/ja. The only
+  example there passes `dimType 0` with arrow/text codes 771/770.
+- `dimension_position` therefore uses `dimType=0, arrow=0, textFlag=0,
+  textOffset=0.0`: **unverified pending the live test** (check the arrow style
+  and that the dimension reads along the truss axis, not horizontally).
+- `LinearDim` makes the object in the active layer and class; `LNewObj` returns
+  it. `dimension_position` activates the lamps' layer and the dimension class
+  for the calls and restores both in `finally`.
