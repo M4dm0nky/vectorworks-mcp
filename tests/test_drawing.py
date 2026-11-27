@@ -1394,15 +1394,18 @@ def test_save_document_in_place_only(doc):
         drawing.vw_save_document()
 
 
-def test_dimension_position_tool_journals_created_dims(monkeypatch):
+@pytest.mark.parametrize("class_created", [False, True])
+def test_dimension_position_tool_journals_created_dims(monkeypatch, class_created):
     seen = {}
     monkeypatch.setattr(drawing, "vw", lambda fn, **kw: seen.setdefault("call", (fn, kw)) and {
         "document": "Plot.vwx", "position": "LX 1", "mode": "chain", "zero": [0, 0], "count": 2,
-        "created": ["u1", "u2"], "class_created": False, "layer": "Lampen", "notes": []})
+        "created": ["u1", "u2"], "class_created": class_created, "layer": "Lampen", "notes": []})
     monkeypatch.setattr(drawing, "_journal", lambda out, tool, ops: {**out, "journaled": (tool, ops)})
     monkeypatch.setattr(drawing.app, "require_document", lambda d: None)
     out = drawing.vw_dimension_position("LX 1", "chain", side="left", offset=0.5, stack=0.2,
                                         class_name="Bemaßung")
     assert seen["call"][0] == "dimension_position" and seen["call"][1]["mode"] == "chain"
-    assert out["journaled"] == ("vw_dimension_position",
-                                [{"op": "created", "uuid": "u1"}, {"op": "created", "uuid": "u2"}])
+    ops = [{"op": "created", "uuid": "u1"}, {"op": "created", "uuid": "u2"}]
+    if class_created:
+        ops.append({"op": "class", "name": "Bemaßung"})
+    assert out["journaled"] == ("vw_dimension_position", ops)

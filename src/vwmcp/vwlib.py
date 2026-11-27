@@ -1721,6 +1721,7 @@ def _position_axis(name):
     A run's axis runs through its first and last piece centre, extended at each
     end by half that piece's length; a single piece uses the longer bbox side."""
     import math
+    no_extent = False
     for h in all_objects("(T=86)"):
         plug = pio_name(h)
         if plug == "TrussItem" or plug not in POSITION_PLUGINS:
@@ -1729,6 +1730,7 @@ def _position_axis(name):
             continue
         ext = _extent3d(h)
         if not ext:
+            no_extent = True
             continue
         c, s = ext["center"], ext["size"]
         src = "position object %s" % plug
@@ -1740,6 +1742,8 @@ def _position_axis(name):
             continue
         pieces = run["pieces"]
         src = "truss run %s" % run["system"]
+        if no_extent:
+            src += " (position object without extent)"
         if not pieces or pieces[0]["center"][0] is None or pieces[-1]["center"][0] is None:
             continue
         first, last = pieces[0], pieces[-1]
@@ -1782,20 +1786,29 @@ def dimension_position(position, mode, side="left", offset=0.5, stack=0.2, class
     plan = dimension_plan(a, b, lamps, mode, side=side, offset=offset, stack=stack)
     prev_layer, prev_class = _str(vs.GetLName(vs.ActLayer())), _str(vs.ActiveClass())
     class_created = class_name not in list_classes()
-    created = []
+    handles = []
     try:
         if layer and layer != prev_layer:
             _activate_layer(layer)
         vs.NameClass(class_name)  # creates it when missing, makes it active
-        for d in plan["dims"]:
-            vs.LinearDim((d["p1"][0], d["p1"][1]), (d["p2"][0], d["p2"][1]), d["offset"],
-                         0, 0, 0, 0.0)
-            created.append(h_uuid(vs.LNewObj()))
+        try:
+            for d in plan["dims"]:
+                vs.LinearDim((d["p1"][0], d["p1"][1]), (d["p2"][0], d["p2"][1]), d["offset"],
+                             0, 0, 0, 0.0)
+                handles.append(vs.LNewObj())
+        except Exception:
+            for h in handles:  # all-or-nothing: undo what this call drew
+                vs.DelObject(h)
+            if class_created:
+                vs.NameClass(prev_class or "None")  # the class must not be active when deleted
+                vs.DelClass(class_name)
+            raise
     finally:
         if prev_class:
             vs.NameClass(prev_class)
         if layer and layer != prev_layer and prev_layer:
             _activate_layer(prev_layer)
+    created = [h_uuid(h) for h in handles]
     return {"document": current_document(), "position": position, "mode": mode,
             "zero": plan["zero"], "count": len(created), "created": created,
             "class_created": class_created, "layer": layer,
