@@ -99,6 +99,7 @@ class DimDoc:
     def __init__(self, vs):
         self.vs = vs
         self.dims = []
+        self.deleted, self.deleted_classes, self.fail_on = [], [], None
         self.objects = {}
         self.active_layer, self.active_class = "Lampen", "Keine"
         self.classes = ["Keine", "Bemaßung-alt"]
@@ -120,9 +121,16 @@ class DimDoc:
         v.NameClass = self._name_class
         v.ClassNum = lambda: len(self.classes)
         v.ClassList = lambda i: self.classes[i - 1]
-        v.LinearDim = lambda p1, p2, off, dt, ar, tf, to: self.dims.append(
-            {"p1": p1, "p2": p2, "offset": off, "class": self.active_class, "layer": self.active_layer})
+        v.LinearDim = self._linear_dim
+        v.DelObject = lambda h: self.deleted.append(h)
+        v.DelClass = lambda name: self.deleted_classes.append(name)
         v.LNewObj = lambda: 900 + len(self.dims)
+
+    def _linear_dim(self, p1, p2, off, dt, ar, tf, to):
+        if self.fail_on is not None and len(self.dims) + 1 == self.fail_on:
+            raise RuntimeError("LinearDim failed")
+        self.dims.append({"p1": p1, "p2": p2, "offset": off, "class": self.active_class,
+                          "layer": self.active_layer})
 
     def _name_class(self, name):
         if name not in self.classes:
@@ -215,3 +223,33 @@ def test_dimension_position_errors(fake_vs, dimdoc):
     with pytest.raises(LookupError, match="no lighting devices"):
         m.dimension_position("LX 1", "chain")
     assert dimdoc.dims == []
+
+
+def test_dimension_position_rolls_back_when_a_dimension_fails(fake_vs, dimdoc):
+    truss_plot(dimdoc)
+    dimdoc.fail_on = 2
+    m = load_doc(fake_vs, dimdoc)
+    with pytest.raises(RuntimeError, match="LinearDim failed"):
+        m.dimension_position("LX 1", "chain", class_name="Neu")
+    assert dimdoc.deleted == [901]                      # the first dimension is gone again
+    assert dimdoc.deleted_classes == ["Neu"]            # and the class this call created
+    assert dimdoc.active_layer == "Lampen" and dimdoc.active_class == "Keine"
+
+
+def test_dimension_position_rollback_keeps_an_existing_class(fake_vs, dimdoc):
+    truss_plot(dimdoc)
+    dimdoc.fail_on = 2
+    m = load_doc(fake_vs, dimdoc)
+    with pytest.raises(RuntimeError):
+        m.dimension_position("LX 1", "chain", class_name="Bemaßung-alt")
+    assert dimdoc.deleted == [901] and dimdoc.deleted_classes == []
+
+
+def test_dimension_position_notes_a_position_object_without_extent(fake_vs, dimdoc):
+    truss_plot(dimdoc)
+    dimdoc.add(86, "Light Position Obj", {"Position Name": "LX 1"}, (0, 0, 0), "Truss")
+    m = load_doc(fake_vs, dimdoc)
+    real = m._extent3d
+    m._extent3d = lambda h: None if dimdoc.objects[h]["pio"] == "Light Position Obj" else real(h)
+    out = m.dimension_position("LX 1", "chain")
+    assert out["zero"] == [-4.0, 5.0] and "without extent" in out["notes"][0]
