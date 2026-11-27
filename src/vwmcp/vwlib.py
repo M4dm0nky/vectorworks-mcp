@@ -388,6 +388,16 @@ POSITION_PLUGINS = {
     "TrussItem": "PositionName",  # VW 2026 truss objects (internal name)
     "Truss": "Name",
 }
+# Plug-in name -> parameter holding the object's own length (None: unknown).
+# Live 2027-11-28: a Lighting Pipe made by vw_create_pio has a zero GetBBox, so
+# the axis comes from insertion point, rotation and this length.
+POSITION_LENGTH_FIELDS = {
+    "Lighting Pipe": "TotalLength",
+    "Lighting Pipe Ladder": "TotalLength",
+    "Light Position Obj": None,
+    "Hanging Position": None,
+    "Truss": None,
+}
 
 
 def _natural(s):
@@ -1519,7 +1529,11 @@ def _dim_to_doc(text):
     ("8.000000000000002e00'", live 2026-11-17); mm, m, inches and 9'10" forms
     are accepted too."""
     import re
-    t = _str(text).strip().replace(",", "")
+    t = _str(text).strip()
+    if "," in t and "." not in t and not re.search(r",\d{3}(?!\d)", t):
+        t = t.replace(",", ".")  # German decimal comma: "8,000000000000000e00m"
+    else:
+        t = t.replace(",", "")
     if not t:
         return 0.0
     per_inch = float(vs.GetUnits()[3])
@@ -1778,8 +1792,15 @@ def _position_axis(name):
             continue
         if _str(vs.GetRField(h, plug, POSITION_PLUGINS[plug])) != name:
             continue
+        field = POSITION_LENGTH_FIELDS.get(plug)
+        length = _dim_to_doc(vs.GetRField(h, plug, field)) if field else 0.0
+        if length > 0:
+            x, y, _z = vs.GetSymLoc3D(h)
+            r = math.radians(vs.GetSymRot(h))
+            return ([x, y], [x + length * math.cos(r), y + length * math.sin(r)],
+                    "position object %s (length parameter)" % plug)
         ext = _extent3d(h)
-        if not ext:
+        if not ext or (ext["size"][0] < 1e-9 and ext["size"][1] < 1e-9):
             no_extent = True
             continue
         c, s = ext["center"], ext["size"]

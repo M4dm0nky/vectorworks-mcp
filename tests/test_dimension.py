@@ -112,6 +112,8 @@ class DimDoc:
         v.GetName = lambda rec: rec[1] if isinstance(rec, tuple) else ""
         v.GetRField = lambda h, rec, f: str(self.objects[h]["fields"].get(f, ""))
         v.GetSymLoc3D = lambda h: tuple(self.objects[h]["xyz"])
+        v.GetSymRot = lambda h: self.objects[h].get("rot", 0.0)
+        v.GetUnits = lambda: (0, 0, 0, 0.0254, "m", "m2")  # document units per inch: metres
         v.GetLName = lambda lh: lh
         v.GetLayer = lambda h: self.objects[h]["layer"]
         v.GetLayerByName = lambda name: name if name in ("Lampen", "Truss") else 0
@@ -159,12 +161,13 @@ def dimdoc(fake_vs):
     return DimDoc(fake_vs)
 
 
-def load_doc(fake_vs, d):
+def load_doc(fake_vs, d, real_dim=False):
     m = load(fake_vs)
     m._extent3d = lambda h: {"center": d.objects[h]["xyz"], "size": d.objects[h]["size"]}
     m.h_uuid = lambda h: "uuid-%d" % h
     m.obj_info = lambda h: {"uuid": "uuid-%d" % h, "class": "Truss", "layer": d.objects[h]["layer"]}
-    m._dim_to_doc = lambda text: float(str(text).replace("m", "") or 0)
+    if not real_dim:
+        m._dim_to_doc = lambda text: float(str(text).replace("m", "") or 0)
     m.current_document = lambda: "Plot.vwx"
     return m
 
@@ -253,3 +256,48 @@ def test_dimension_position_notes_a_position_object_without_extent(fake_vs, dimd
     m._extent3d = lambda h: None if dimdoc.objects[h]["pio"] == "Light Position Obj" else real(h)
     out = m.dimension_position("LX 1", "chain")
     assert out["zero"] == [-4.0, 5.0] and "without extent" in out["notes"][0]
+
+
+def pipe_plot(d, loc, rot, length, name="LX 1"):
+    d.add(86, "Lighting Pipe", {"Name": name, "TotalLength": length}, (loc[0], loc[1], 6.0), "Truss",
+          size=(0.0, 0.0, 0.0))
+    d.objects[max(d.objects)]["rot"] = rot
+
+
+def test_pipe_axis_from_length_parameter_with_german_decimal_comma(fake_vs, dimdoc):
+    pipe_plot(dimdoc, (-4.0, 5.0), 0.0, "8,000000000000000e00m")
+    for x, unit in ((-3.0, "101"), (0.5, "102"), (3.5, "103")):
+        dimdoc.add(86, "Lighting Device", {"Position": "LX 1", "Unit Number": unit, "Channel": unit},
+                   (x, 5.05, 5.8), "Lampen")
+    m = load_doc(fake_vs, dimdoc, real_dim=True)
+    out = m.dimension_position("LX 1", "from_start")
+    assert out["zero"] == [-4.0, 5.0] and out["count"] == 3
+    assert "length parameter" in out["notes"][0]
+    assert [round(dm["p2"][0] - dm["p1"][0], 6) for dm in dimdoc.dims] == [1.0, 4.5, 7.5]
+
+
+def test_pipe_axis_follows_the_rotation(fake_vs, dimdoc):
+    pipe_plot(dimdoc, (2.0, 0.0), 90.0, "6m")
+    dimdoc.add(86, "Lighting Device", {"Position": "LX 1", "Unit Number": "1", "Channel": "1"},
+               (2.05, 2.0, 5.8), "Lampen")
+    m = load_doc(fake_vs, dimdoc, real_dim=True)
+    out = m.dimension_position("LX 1", "from_start")
+    assert out["zero"] == [2.0, 0.0]
+    assert round(dimdoc.dims[0]["p2"][1], 6) == 2.0
+
+
+def test_dim_to_doc_comma_forms(fake_vs, dimdoc):
+    m = load_doc(fake_vs, dimdoc, real_dim=True)
+    assert round(m._dim_to_doc("8,000000000000000e00m"), 6) == 8.0
+    assert round(m._dim_to_doc("1,250mm"), 6) == 1.25
+
+
+def test_position_object_with_zero_extent_and_no_length_falls_through(fake_vs, dimdoc):
+    dimdoc.add(86, "Light Position Obj", {"Position Name": "FOH"}, (0.0, -8.0, 4.0), "Truss",
+               size=(0.0, 0.0, 0.0))
+    dimdoc.add(86, "Lighting Device", {"Position": "FOH", "Unit Number": "1", "Channel": "1"},
+               (-1.0, -8.0, 4.0), "Lampen")
+    m = load_doc(fake_vs, dimdoc)
+    with pytest.raises(LookupError, match="FOH"):
+        m.dimension_position("FOH", "chain")
+    assert dimdoc.dims == []
