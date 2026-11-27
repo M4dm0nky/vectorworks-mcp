@@ -956,7 +956,17 @@ reverted; both censuses ended at their baselines.
   `_dim_to_doc` reads a comma as the decimal separator then.
 - Dimension text is 12 pt Arial at 1:100 (about 0.4 m in model space), so a
   stack of 0.2 m made stacked texts overlap; the `stack` default is 0.6 m.
-- Truss runs (`list_truss` pieces) are supported but not yet live-tested.
+- **Only horizontal pipes were live-tested** (Lighting Pipes along x, lamps all at
+  x < 0). Untested: lamps on both sides of the centre line (whether the sign of
+  `offsetDistance` follows p1 -> p2; every dimension now runs along the truss
+  direction so the side should be consistent), rotated and vertical axes, and
+  `dimType 0` on non-horizontal axes (it may be a horizontally constrained type
+  that measures 0 on a vertical truss). Truss runs (`list_truss` pieces) are
+  supported but not live-tested either.
+- `LNewObj` after `LinearDim` is checked (not nil, not an earlier handle, type 63;
+  dimensions showed as `[[63, ""], 1]` in a live scan), because a silently failing
+  VS call leaves `LNewObj` on the previous object. Zero-length dimensions are
+  left out of the plan.
 - `LinearDim` makes the object in the active layer and class; `LNewObj` returns
   it. `dimension_position` activates the lamps' layer and the dimension class
   for the calls and restores both in `finally`.

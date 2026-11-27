@@ -988,14 +988,18 @@ def vw_dimension_position(
     stack: Annotated[float, _d(f"Extra distance per stacked dimension line in {_UNITS} "
                                "(from_start/from_center); 0.6 m suits 12 pt dimension "
                                "text at 1:100.")] = 0.6,
-    class_name: Annotated[str, _d("Class for the dimensions; created when missing.")] = "Bemaßung",
+    class_name: Annotated[str | None, _d("Class for the dimensions; created when missing. "
+                                         "Default: the active class.")] = None,
     document: Annotated[str | None, _d(_DOCUMENT)] = None,
 ) -> dict:
     """Draw linear dimensions for the lamps hung on one truss or position: from the truss start, from the stage centre line, or as a chain.
     Needs a truss run (vw_list_truss) or a position object with that name;
     lamps are matched by their Position field. The axis is estimated from the
-    truss pieces or the position object's extent (rotated position objects are
-    not supported yet); from_center assumes the stage centre line x = 0. The
+    truss pieces, or the position object's own length and rotation (Lighting
+    Pipe) or its extent (extent-based objects ignore rotation); from_center
+    assumes the stage centre line x = 0 and gives a lamp exactly on it no
+    dimension. Every dimension runs along the truss; zero-length ones are
+    left out. The
     dimensions go on the lamps' layer. All-or-nothing; one revertible step:
     vw_revert_last deletes the dimensions and a class this call created.
     Returns {position, mode, zero: [x, y], count, created: [uuid],
@@ -1004,6 +1008,6 @@ def vw_dimension_position(
     out = vw("dimension_position", position=position, mode=mode, side=side, offset=offset,
              stack=stack, class_name=class_name)
     ops = [{"op": "created", "uuid": u} for u in out["created"]]
-    if out.get("class_created"):  # after the dimensions: revert deletes them first
+    if out.get("class_created") and class_name:  # after the dimensions: revert deletes them first
         ops.append({"op": "class", "name": class_name})
     return _journal(out, "vw_dimension_position", ops)

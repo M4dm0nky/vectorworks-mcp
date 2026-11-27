@@ -11,7 +11,10 @@ Dimensions
   truss or position, in three modes (from_start, from_center, chain), one
   revertible step (also removes a class it created). Live-tested on VW 2027
   German with Lighting Pipes; truss runs (via `list_truss`) are supported but
-  not yet live-tested. Default `stack` 0.6 m suits 12 pt dimension text at 1:100.
+  not yet live-tested; only horizontal axes were verified. Default `stack` 0.6 m suits
+  12 pt dimension text at 1:100. `class_name` defaults to the active class. Created
+  handles are verified, zero-length dimensions are skipped.
+- German decimal-comma dimension fields (truss lengths, pipe `TotalLength`) now parse.
 
 Windows: MCP Listen
 
