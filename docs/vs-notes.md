@@ -1187,3 +1187,21 @@ overview, for both kinds. Socket of such a cable = "Output n" in the end lamp's 
 else unknown ("n Kabel an der Plugbox ohne bekannten Steckplatz" in `notes`, no socket blocked).
 Symbols get no `OutputUUIDn` / `FixtureAt_n_*` writes and no journal op; lamps still get
 "Output n". Socket count also reads "6x" / "12 x".
+
+### Live run on VW 2026 with the output fix-up (2026-11-28)
+
+- test26.vwx, plug box switched to "HAN-16 6-way Plugbox TRUE1" from the user
+  library `eigene_verteiler.vwx` (user Bibliotheken\Entertainment\Power\Stromverteiler,
+  copied to the 2027 folder too; holds "HAN-16 6-way Plugbox TRUE1",
+  "HAN-16 6-way Plugbox link-through TRUE1", "Opto-Splitter RJ45 > 4x XLR5":
+  Vectorworks plug boxes with `ElectricComponent_Output` "Connector" set to
+  "NAC3FX-W and NAC3MX-W", the splitter's input set to "RJ45"). With the
+  matching connector, a hand-drawn TRUE1 cable links to the plug box
+  (StartObjectUUID, OutputUUIDn, FixtureAt_n_*, lamp "Output n").
+- `vw_insert_power_cables` mode center, sockets 1-2 taken by hand cables: four
+  cables on sockets 3-6, stock TRUE1 jumpers picked, `distributor_outputs_verified`
+  true and the outputs unchanged on a re-read several seconds later; revert
+  deleted the cables, `distributor_reapplied` 1, outputs 1-2 kept, 3-6 empty.
+- Connector names in VW 2026: TRUE1 "NAC3FX-W and NAC3MX-W", etherCON "RJ45",
+  DMX 5-pin "XLR-5 DMX" (2027 hand cable used "XLR5M").
+
