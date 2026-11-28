@@ -2434,11 +2434,88 @@ def reapply_fields(items):
     return {"reapplied": n}
 
 
+# ---- cable plug-in styles ---------------------------------------------------------------
+# Live 2026-11-28 (VW 2026 German, test26.vwx): the cable's plug-in style decides its
+# connector and so whether Spotlight finds a stock cable. With only "Jumper Powercon True1"
+# in the document, hand-drawn DMX cables carried that style and "XLR5M" and got no part;
+# vs.SetPluginStyle(h, "Data XLR5-XLR5") gave "XLR5" and the parts. A style is a symbol
+# definition (sub type 649) holding one CableObject; Vectorworks ships them in
+# Libraries/Entertainment/Power/Cable Tool (Styles)/Cable.vwx ("Kabel Werkzeug (Stile)").
+# Styles to import from that file when the document has none for the cable:
+LIBRARY_CABLE_STYLES = {("DataCable", None): "Data XLR5-XLR5", ("DataCable", "XLR5"): "Data XLR5-XLR5",
+                        ("JumperCable", "CEE 7/7"): "Jumper Schuko"}
+
+
+def _style_cable_fields(sd):
+    """(CableType, StartConector) of the CableObject inside a style definition, or None."""
+    h = vs.FInSymDef(sd)
+    while not _is_nil(h):
+        if pio_name(h) == CABLE:
+            return (_str(vs.GetRField(h, CABLE, "CableType")).strip(),
+                    _str(vs.GetRField(h, CABLE, "StartConector")).strip())
+        h = vs.NextObj(h)
+    return None
+
+
+def _cable_styles():
+    """[{name, cable_type, connector}] of the document's cable styles, resource folders
+    included (the user's TRUE1 style sits in a folder "Powercon")."""
+    out = []
+
+    def walk(h, in_folder):
+        while not _is_nil(h):
+            t = vs.GetTypeN(h)
+            if t == 92:
+                walk(vs.FInFolder(h), True)
+            elif t == 16 and vs.GetSymDefSubType(h):
+                f = _style_cable_fields(h)
+                if f is not None:
+                    out.append({"name": _str(vs.GetSDName(h)), "cable_type": f[0], "connector": f[1]})
+            h = vs.NextObj(h) if in_folder else vs.NextSymDef(h)
+
+    walk(vs.FSymDef(), False)
+    return out
+
+
+def pick_cable_style(styles, cable_type, connector=None, style=None):
+    """The style for a new cable (pure): `style` by name when given (None if missing),
+    else one of the same cable type whose connector equals `connector`; without a
+    connector a data cable prefers "XLR5" (5-pin DMX). None when nothing fits."""
+    if style:
+        for s in styles:
+            if s["name"] == style:
+                return s
+        return None
+    cands = [s for s in styles if s["cable_type"] == cable_type]
+    if connector:
+        cands = [s for s in cands if s["connector"] == connector]
+    cands.sort(key=lambda s: (cable_type == "DataCable" and s["connector"] != "XLR5", s["name"]))
+    return cands[0] if cands else None
+
+
+def _resolve_cable_style(cable_type, connector, style, style_library, notes):
+    """(style dict or None, imported style name or None): the document's matching style,
+    else the library style from LIBRARY_CABLE_STYLES imported from `style_library`."""
+    s = pick_cable_style(_cable_styles(), cable_type, connector, style)
+    imported = None
+    if s is None and style_library:
+        want = style or LIBRARY_CABLE_STYLES.get((cable_type, connector))
+        if want:
+            import_resource(style_library, want)
+            imported = want
+            s = pick_cable_style(_cable_styles(), cable_type, connector, want)
+    if s is None:
+        notes.append("no cable style for %s%s in the document: the cables get no style, so "
+                     "Spotlight may pick no stock cable" % (cable_type, " / %s" % connector if connector else ""))
+    return s, imported
+
+
 def _draw_cable(layer_h, points, length, cable_type, connector, start_uuid, end_uuid, comma,
-                handles, style=()):
+                handles, style=(), style_name=None):
     """Draw one CableObject (recipe live 2026-11-28) on the layer of layer_h, append
     its handle to `handles` (the caller's rollback list) and return it. `style`:
-    extra (field, value) pairs written before the reset."""
+    extra (field, value) pairs written before the reset. `style_name`: the cable
+    plug-in style set first (vs.SetPluginStyle, live 2026-11-28)."""
     layer = _str(vs.GetLName(vs.GetLayer(layer_h)))
     if layer and layer != _str(vs.GetLName(vs.ActLayer())):
         _activate_layer(layer)
@@ -2454,6 +2531,8 @@ def _draw_cable(layer_h, points, length, cable_type, connector, start_uuid, end_
     if _is_nil(h):
         raise RuntimeError("Spotlight created no cable")
     handles.append(h)
+    if style_name:
+        vs.SetPluginStyle(h, style_name)
     base = (("CableType", cable_type), ("StartConector", connector), ("EndConnector", connector),
             ("StartObjectUUID", start_uuid), ("EndObjectUUID", end_uuid),
             ("Length", _cable_length_text(length, comma)))
@@ -2499,18 +2578,32 @@ def plan_data_cables(uuids=None):
 
 
 @_keep_selection
-def insert_data_cables(uuids=None, connector="XLR5M"):
+def insert_data_cables(uuids=None, connector=None, style=None, style_library=None):
     """Draw the planned DMX data cables as Spotlight CableObjects (recipe live
     2026-11-28). Pairs that already have a data cable are skipped. A cable that
     starts at a splitter is entered into its first empty OutputUUIDn. The cables
-    go on the layer of their start object. All-or-nothing; the selection is
-    unchanged afterwards. Returns the plan plus created (cable uuids) and
-    distributor ({uuid, field, before} or None)."""
-    connector = _str(connector).strip()
-    if not connector:
-        raise ValueError("connector must not be empty")
+    go on the layer of their start object. Every cable gets the document's data
+    cable style (`style` by name, else the one with `connector`, else 5-pin XLR5;
+    imported from `style_library` = Cable.vwx when missing) and that style's
+    connector; without any style the connector is `connector` or "XLR5M".
+    All-or-nothing; the selection is unchanged afterwards. Returns the plan plus
+    created (cable uuids), distributor ({uuid, field, before} or None), cable_style,
+    style_imported and connector."""
+    if connector is not None:
+        connector = _str(connector).strip()
+        if not connector:
+            raise ValueError("connector must not be empty")
     result, plan, by_uuid = _data_cable_plan(uuids)
     todo = [(r, p) for r, p in zip(result["cables"], plan["cables"]) if not r["exists"]]
+    sty, imported = (None, None)
+    if todo:
+        sty, imported = _resolve_cable_style("DataCable", connector, style, style_library, result["notes"])
+    if sty is not None:
+        connector = sty["connector"] or connector
+    connector = connector or "XLR5M"
+    result["cable_style"] = sty["name"] if sty else None
+    result["style_imported"] = imported
+    result["connector"] = connector
     comma = "," in _str(vs.Num2Str(1, 1.5))
     dist_info, dist_h = None, None
     for r, p in todo:
@@ -2536,7 +2629,7 @@ def insert_data_cables(uuids=None, connector="XLR5M"):
             at_dist = dist_info is not None and r["start"] == dist_info["uuid"]
             style = (("__StartConnectorUUID", comp[slot]),) if at_dist and slot in comp else ()
             h = _draw_cable(by_uuid[r["start"]], p["points"], p["length"], "DataCable", connector,
-                            r["start"], r["end"], comma, handles, style)
+                            r["start"], r["end"], comma, handles, style, result["cable_style"])
             cu = h_uuid(h)
             created.append(cu)
             r["cable_uuid"] = cu
@@ -2796,7 +2889,8 @@ def _power_style(cable_type=POWER_CABLE, connector=None):
 
 
 @_keep_selection
-def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None, connector=None):
+def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None, connector=None,
+                        style=None, style_library=None):
     """Draw power cables (CableType JumperCable) from the selected plug box to the
     lamps (recipe live 2026-11-28 plus the jumper style fields). Pairs that already
     have a power cable are skipped. Per drawn socket: the plug box gets OutputUUIDn
@@ -2804,8 +2898,11 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
     each lamp gets Circuit Number "Output n". Cables go on the layer of the plug box.
     All-or-nothing; the selection is unchanged. Returns the plan plus created (cable
     uuids), distributor ({uuid, before: {field: old}} or None), lamps_written
-    ([{uuid, before: {"Circuit Number": old}}]), connector (used). connector None: the
-    document's most used power connector, else "CEE 7/7"."""
+    ([{uuid, before: {"Circuit Number": old}}]), connector (used), cable_style,
+    style_imported. connector None: the document's most used power connector, else
+    "CEE 7/7". Every cable gets the jumper style of that connector (`style` by name
+    wins; "Jumper Schuko" is imported from `style_library` when missing); with a style
+    the look comes from it, without one the eight look fields are written as before."""
     if connector is not None:
         connector = _str(connector).strip()
         if not connector:
@@ -2819,7 +2916,15 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
     box_uuid = result["distributor"]["uuid"]
     dh = by_uuid[box_uuid]
     is_plugin = result["distributor"]["kind"] == "plugin"
-    style = _power_style(connector=connector) if todo else ()
+    sty, imported = (None, None)
+    if todo:
+        sty, imported = _resolve_cable_style(POWER_CABLE, connector, style, style_library, result["notes"])
+    if sty is not None:
+        connector = sty["connector"] or connector
+        result["connector"] = connector
+    result["cable_style"] = sty["name"] if sty else None
+    result["style_imported"] = imported
+    style = _power_style(connector=connector) if todo and sty is None else ()
     pre = _output_slots(dh) if todo and is_plugin else None
     comp = _output_component_uuids(dh) if todo and is_plugin else {}
     written = {}
@@ -2836,7 +2941,7 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
             at_box = is_plugin and r["start"] == box_uuid
             extra = (("__StartConnectorUUID", comp[r["socket"]]),) if at_box and r["socket"] in comp else ()
             h = _draw_cable(dh, p["points"], p["length"], POWER_CABLE, connector, r["start"],
-                            r["end"], comma, handles, tuple(style) + extra)
+                            r["end"], comma, handles, tuple(style) + extra, result["cable_style"])
             cu = h_uuid(h)
             created.append(cu)
             r["cable_uuid"] = cu

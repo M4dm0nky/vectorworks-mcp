@@ -5,6 +5,18 @@ Dates are the day the batch was verified inside Vectorworks.
 
 ## Unreleased
 
+Cable styles
+
+- `vw_insert_data_cables` and `vw_insert_power_cables` set a cable plug-in style on every
+  cable (new parameter `style`; else the document's style for the cable type and connector;
+  "Data XLR5-XLR5" / "Jumper Schuko" are imported from Vectorworks' Cable.vwx style library when
+  missing). The connector comes from the style, so Spotlight finds the stock cable: in VW 2026
+  DMX stock parts want "XLR5", the old default "XLR5M" got none. `connector` of the data tool is
+  now optional. Results carry `cable_style`, `style_imported`, `connector`; an imported style is
+  removed again by `vw_revert_last`. Live 2026-11-28 on VW 2026 German (test26.vwx): DMX cable
+  with "Data XLR5-XLR5" -> "5 Pin DMX 5m", TRUE1 jumper with the user's "Jumper Powercon True1"
+  -> "TRUE1 Jumper 1,5m", both reverted.
+
 Cables in Vectorworks 2026
 
 - Splitters and plug boxes that are plain symbols work as distributors (the only non-lamp

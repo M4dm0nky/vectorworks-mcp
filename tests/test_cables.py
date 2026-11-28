@@ -165,6 +165,7 @@ class CableDoc(DimDoc):
         v.DelObject = self._del
         v.Layer = self._layer
         v.GetTypeN = lambda h: self.objects[h]["type"]
+        v.FSymDef = lambda: 0           # no symbol definitions, so no cable styles (test_cable_styles adds them)
 
     def _layer(self, name):
         self.layer_calls.append(name)
@@ -436,6 +437,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "get_journal", lambda: journal)
     required = []
     monkeypatch.setattr(spotlight.app, "require_document", lambda d: required.append(d))
+    monkeypatch.setattr(spotlight, "cable_style_library", lambda: "LIB/Cable.vwx")
     f.required, f.journal = required, journal
     return f
 
@@ -450,7 +452,8 @@ def test_dry_run_only_plans(fake):
 def test_write_journals_created_and_the_splitter_field_and_refreshes(fake):
     out = spotlight.vw_insert_data_cables(uuids=["s", "l1", "l2"], connector="XLR3M", document="Plot.vwx")
     assert fake.required == ["Plot.vwx"]
-    assert fake.calls[0] == ("insert_data_cables", {"uuids": ["s", "l1", "l2"], "connector": "XLR3M"})
+    assert fake.calls[0] == ("insert_data_cables", {"uuids": ["s", "l1", "l2"], "connector": "XLR3M",
+                                                    "style": None, "style_library": "LIB/Cable.vwx"})
     assert out["written"] is True and out["created"] == ["c1", "c2"] and out["document"] == "Plot.vwx"
     assert fake.calls[-1] == ("refresh_objects", {"uuids": ["c1", "c2"]})
     r = generic.vw_revert_last()
@@ -469,3 +472,18 @@ def test_nothing_to_draw_is_not_journaled(fake):
     assert out["written"] is False and out["created"] == []
     assert fake.journal._load() == []
     assert [c[0] for c in fake.calls] == ["insert_data_cables"]
+
+
+def test_an_imported_cable_style_is_journaled_after_the_cables(fake, monkeypatch):
+    real = fake.__call__
+
+    def with_style(fn, **kw):
+        out = real(fn, **kw)
+        if fn == "insert_data_cables":
+            out = {**out, "cable_style": "Data XLR5-XLR5", "style_imported": "Data XLR5-XLR5"}
+        return out
+    monkeypatch.setattr(spotlight, "vw", with_style)
+    spotlight.vw_insert_data_cables(uuids=["s", "l1", "l2"], document="Plot.vwx")
+    ops = fake.journal._load()[-1]["ops"]
+    assert ops[0] == {"op": "created", "uuid": "c1"}
+    assert ops[-1] == {"op": "resource", "name": "Data XLR5-XLR5"}

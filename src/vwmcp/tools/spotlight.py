@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from vwmcp import app, hookup, lightwright, mvr
+from vwmcp import app, hookup, library, lightwright, mvr
 from vwmcp.app import READ, WRITE, mcp, vw
 from vwmcp.measure import FORBIDDEN_FIELDS, format_distance
 
@@ -236,14 +236,40 @@ def _settle_distributor(out: dict) -> None:
                         "Plugbox-Ausgänge stimmen nach dem Neuaufbau nicht (Vectorworks 2026)"]
 
 
+STYLE_DOC = ("Cable plug-in style (Resource Manager name) set on every new cable, e.g. "
+             "\"Data XLR5-XLR5\", \"Jumper Schuko\". The style decides the connector and so whether "
+             "Spotlight picks a stock cable. Omit to take the document's style for this cable type and "
+             "connector; a missing standard style is imported from Vectorworks' Cable.vwx style library.")
+
+
+def cable_style_library() -> str | None:
+    """Path of Vectorworks' cable style library (Libraries/Entertainment/Power/
+    "Cable Tool (Styles)" or "Kabel Werkzeug (Stile)"/Cable.vwx), or None."""
+    for f in library.find_library_files("power cable", limit=200):
+        folder = f["folder"].lower()
+        if f["library"] == "vectorworks" and f["name"].lower() == "cable" and ("(stile)" in folder or "(styles)" in folder):
+            return f["path"]
+    return None
+
+
+def _journal_cables(out: dict, tool: str, extra_ops: list[dict]) -> None:
+    """Journal created cables, the given field ops and an imported style (deleted last)."""
+    ops: list[dict] = [{"op": "created", "uuid": u} for u in out["created"]] + extra_ops
+    if out.get("style_imported"):
+        ops.append({"op": "resource", "name": out["style_imported"]})
+    app.get_journal().record(out["document"], tool, ops)
+
+
 @mcp.tool(annotations=WRITE)
 def vw_insert_data_cables(
     uuids: Annotated[list[str] | None, Field(description=(
         "UUIDs of the splitter and lamps to connect. Omit (default) to use the objects currently "
         "selected in Vectorworks; select a splitter and lamps, or only lamps, first."))] = None,
-    connector: Annotated[str, Field(description=(
-        "Connector type written to both ends of every cable, default \"XLR5M\" (5-pin DMX); "
-        "\"XLR3M\" for 3-pin."))] = "XLR5M",
+    connector: Annotated[str | None, Field(description=(
+        "Connector type of the cables. Omit (default): the cable style's connector (\"XLR5\" with "
+        "\"Data XLR5-XLR5\" in VW 2026), or \"XLR5M\" when no style is found. Given: picks the "
+        "data style with exactly this connector."))] = None,
+    style: Annotated[str | None, Field(description=STYLE_DOC)] = None,
     dry_run: Annotated[bool, Field(description=(
         "True only returns the planned chain (order, lengths, cables that already exist) and "
         "changes nothing; False (default) draws the cables and needs `document`."))] = False,
@@ -265,21 +291,23 @@ def vw_insert_data_cables(
     {distributors, lamps, ignored}, order: [{uuid, kind, label}], cables: [{start,
     end, start_label, end_label, length_m, exists, cable_uuid?}], total_length_m,
     notes, written, created: [uuid], distributor: {uuid, field, before} or null,
+    cable_style, style_imported, connector,
     distributor_outputs_verified? / distributor_outputs_mismatch? (plug-in splitter: the
     OutputUUIDn table is re-set and re-read after Vectorworks 2026 rewrote it)}.
     """
     if dry_run:
         return {**vw("plan_data_cables", uuids=uuids), "written": False}
     app.require_document(document)
-    out = vw("insert_data_cables", uuids=uuids, connector=connector)
+    out = vw("insert_data_cables", uuids=uuids, connector=connector, style=style,
+             style_library=cable_style_library())
     created = out["created"]
     if created:
-        ops: list[dict] = [{"op": "created", "uuid": u} for u in created]
+        ops: list[dict] = []
         d = out.get("distributor")
         if d:
             ops.append({"op": "fields", "uuid": d["uuid"], "record": "DistributorObject",
                         "before": out.get("distributor_outputs_before") or {d["field"]: d["before"]}})
-        app.get_journal().record(out["document"], "vw_insert_data_cables", ops)
+        _journal_cables(out, "vw_insert_data_cables", ops)
         app.refresh_objects(created)
         _settle_distributor(out)
     return {**out, "written": bool(created)}
@@ -307,6 +335,7 @@ def vw_insert_power_cables(
         "Must match the connector name in the document's cable stock exactly (e.g. \"CEE 7/7\" "
         "for Schuko, \"NAC3FX-W and NAC3MX-W\" for powerCON TRUE1 in 2026), or Spotlight cannot pick a "
         "stock cable. The plan lists the document's connectors."))] = None,
+    style: Annotated[str | None, Field(description=STYLE_DOC)] = None,
     dry_run: Annotated[bool, Field(description=(
         "True only returns the plan (sockets, lamps left to right, assignment, cables, lengths) "
         "and changes nothing; False (default) draws the cables and needs `document`."))] = False,
@@ -332,7 +361,7 @@ def vw_insert_power_cables(
     right, mode, assignment: [{socket, lamps}], connectors: [{name, count}] and
     connector_default (the document's power cables, most used first), cables: [{socket, start, end, start_label,
     end_label, length_m, exists, cable_uuid?}], unassigned, total_length_m, selection, notes,
-    written, created?, distributor_outputs_verified? and distributor_outputs_mismatch? (plug-in
+    written, created?, cable_style?, style_imported?, connector?, distributor_outputs_verified? and distributor_outputs_mismatch? (plug-in
     plug box: the OutputUUIDn table is re-set and re-read after Vectorworks 2026 rewrote it)}.
     """
     args: dict[str, Any] = {"uuids": uuids, "mode": mode, "assignments": assignments, "sockets": sockets}
@@ -347,10 +376,11 @@ def vw_insert_power_cables(
         connector = connector.strip()
         if not connector:
             raise ToolError("connector must not be empty (omit it to use the document's)")
-    out = vw("insert_power_cables", connector=connector, **args)
+    out = vw("insert_power_cables", connector=connector, style=style,
+             style_library=cable_style_library(), **args)
     created = out["created"]
     if created:
-        ops: list[dict] = [{"op": "created", "uuid": u} for u in created]
+        ops: list[dict] = []
         d = out.get("distributor")
         if d:
             ops.append({"op": "fields", "uuid": d["uuid"], "record": "DistributorObject",
@@ -358,7 +388,7 @@ def vw_insert_power_cables(
         for lamp in out.get("lamps_written", []):
             ops.append({"op": "fields", "uuid": lamp["uuid"], "record": "Lighting Device",
                         "before": lamp["before"]})
-        app.get_journal().record(out["document"], "vw_insert_power_cables", ops)
+        _journal_cables(out, "vw_insert_power_cables", ops)
         app.refresh_objects(created)
         _settle_distributor(out)
     return {**out, "written": bool(created)}

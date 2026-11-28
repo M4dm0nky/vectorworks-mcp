@@ -1203,15 +1203,30 @@ Symbols get no `OutputUUIDn` / `FixtureAt_n_*` writes and no journal op; lamps s
   still carried "XLR5M".
 - Consequence: `vw_insert_data_cables` defaults to "XLR5M", which gets no part in a 2026 document
   like this one. It should take the connector from the document's DMX stock (`CablePart` records),
-  as the power tool takes its connector from existing jumpers. Not changed yet.
+  as the power tool takes its connector from existing jumpers. Done the same day through the
+  cable style, see the next point.
 - Root cause (Michael): the cable **plug-in style**. test26.vwx had only the style "Jumper Powercon
   True1" (folder "Powercon", `GetSymDefSubType` 649), so the hand-drawn DMX cables carried it.
   Vectorworks ships the styles in `Bibliotheken/Entertainment/Power/Kabel Werkzeug (Stile)/Cable.vwx`
   (72: "Data XLR5-XLR5", "Data XLR3-XLR3", "Data RJ45-RJ45", "Jumper Schuko", "Multi HAN-16 6-Way",
   ...). Importing "Data XLR5-XLR5" and `vs.SetPluginStyle(h, "Data XLR5-XLR5")` (returns True) +
   `RebuildCableParts` + `ResetObject` gave Kabeltyp "Datenkabel", connectors "XLR5" and the stock
-  parts on all six cables. The insert tools should set the matching style on every cable they draw
-  (import it from Cable.vwx when the document lacks it).
+  parts on all six cables. Style definitions: "Data XLR5-XLR5" = DataCable / "XLR5"; "Jumper
+  Schuko" = JumperCable / "CEE 7/7"; the user's "Jumper Powercon True1" = JumperCable /
+  "NAC3FX-W and NAC3MX-W" (read from the CableObject inside each style definition).
+- Tools since 2026-11-28 (offline, fake tests `tests/test_cable_styles.py`): `vw_insert_data_cables`
+  and `vw_insert_power_cables` read the document's cable styles (`vwlib._cable_styles`: symbol
+  definitions with a sub type holding a CableObject, resource folders included), pick one with
+  `pick_cable_style` (by `style=` name, else same CableType and connector, data cables prefer
+  "XLR5"), import "Data XLR5-XLR5" / "Jumper Schuko" from Cable.vwx when missing
+  (`LIBRARY_CABLE_STYLES`; the server finds the file, `tools.spotlight.cable_style_library`), set
+  it with `SetPluginStyle` before the fields and take its connector. A power cable with a style
+  gets no look fields. Without any style the old behaviour stays (data "XLR5M", note). The
+  imported style is journaled as op `resource` after the cables. Live 2026-11-28 (test26.vwx):
+  data cable -> style "Data XLR5-XLR5", "XLR5", "5 Pin DMX 5m : 1"; TRUE1 jumper from the NYX
+  plug box -> "Jumper Powercon True1" (found in its folder), "TRUE1 Jumper 1,5m : 1", plug box
+  outputs verified; both reverted. Not run live: the import from Cable.vwx (the styles were
+  already in the document).
 
 ### Live run on VW 2026 with the output fix-up (2026-11-28)
 

@@ -63,7 +63,11 @@ before changing anything that touches Vectorworks.
   a record's name).
 - `vwlib.cable_plan` / `plan_data_cables` / `insert_data_cables` +
   `vw_insert_data_cables` (live 2026-11-28 on VW 2027 German: two strands from one splitter, stock cable picked by Spotlight via RebuildCableParts, OutputUUIDn written, revert verified):
-  DMX cables between the SELECTED splitter and lamps. Live findings 2026-11-28
+  DMX cables between the SELECTED splitter and lamps. **Cable style first** (live 2026-11-28,
+  VW 2026): both cable tools set a cable plug-in style on every cable (`vwlib._cable_styles` /
+  `pick_cable_style` / `_resolve_cable_style`, import of "Data XLR5-XLR5" / "Jumper Schuko"
+  from Cable.vwx via `tools.spotlight.cable_style_library`); the style's connector is what
+  makes Spotlight pick a stock cable (2026 DMX stock = "XLR5", not "XLR5M"). Live findings 2026-11-28
   (VW 2027 German): a cable is the plug-in object `CableObject` (CableType
   "DataCable", `StartConector` (sic), `EndConnector`, `StartObjectUUID` /
   `EndObjectUUID`, `StartObjectPort` "-1", `Length` = curve length, `Spare`
