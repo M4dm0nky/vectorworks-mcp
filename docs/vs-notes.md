@@ -1043,3 +1043,19 @@ output with a hand-drawn cable, `vw_revert_last`.
   cleared `OutputUUID2`. Run through the Windows hotkey trigger, so the cables
   appeared at once. Not checked: whether the splitter's `FixtureAt_n_*` fields
   fill for scripted cables, a selection spanning layers.
+
+### Reading cables back (2026-11-28, `vw_list_cables`)
+
+`CableObject` parameters, all read with `GetRField(h, "CableObject", name)` as
+text (VW 2027 German): `CableType` ("DataCable"; power cables carry another
+value), `StartConector` (sic), `EndConnector`, `StartObjectUUID`,
+`EndObjectUUID`, `Length` (dimension string such as "1,835900000000000e00m" =
+measured path length), `Spare` (same format, e.g. 0,3 m), `LengthPartsTotal`
+(same format; the stock length Spotlight picked, 0 when none), `UsedParts`
+("5 Pin DMX 3m : 1", empty when no part was picked; the separator between
+several parts is unknown, so the parser splits on ";", newlines and commas
+outside numbers), `UsedPartsOrdered` ("5PDMX-3m"). A `DistributorObject` has
+`Name` and `OutputUUID1..16` (uuid of the cable on that output).
+Tool built offline (fake document, real data shapes), uses only `vs` calls
+`vwlib` already used. Live check pending: strands on the two-splitter test
+document, `without_part` with an empty stock, a multi-part `UsedParts` string.

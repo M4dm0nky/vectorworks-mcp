@@ -253,6 +253,30 @@ def vw_insert_data_cables(
 
 
 @mcp.tool(annotations=READ)
+def vw_list_cables(
+    position: Annotated[str | None, Field(description=(
+        "Position name exactly as the devices' Position field spells it; only strands that "
+        "contain a lamp on that position are returned. Omit for every cable in the document."))] = None,
+) -> dict:
+    """List the Spotlight cables in the document grouped into strands, with the stock cable pick list.
+
+    Read-only; one job inside Vectorworks, nothing is written. A strand starts at a
+    splitter or plug box output and follows the cables lamp to lamp (same cable
+    type); cables not reachable from a splitter form loose strands (distributor
+    null). `parts` is the stock-cable pick list Spotlight made (cable Length +
+    Spare -> stock length, totals per cable type and part name); `without_part`
+    counts cables Spotlight has not assigned a stock cable to (no cable stock in
+    the document, or the parts were not rebuilt). Returns {document, strands:
+    [{cable_type, distributor: {uuid, label} or null, output, cables: [{uuid,
+    start_label, end_label, start_uuid, end_uuid, length_m, spare_m,
+    parts_total_m, parts: [{name, count}], used_parts}], measured_m, stock_m,
+    lamp_count}], parts: [{cable_type, name, count}], without_part, cable_count,
+    measured_m, stock_m}. Draw cables with vw_insert_data_cables.
+    """
+    return vw("list_cables", position=position)
+
+
+@mcp.tool(annotations=READ)
 def vw_list_positions(
     include_devices: Annotated[bool, Field(description=(
         "True (default) lists each position's devices (uuid, unit number, channel, purpose); "

@@ -83,6 +83,12 @@ Markers (Nullpunkt, Messpunkt) are ignored; power cables are not handled. One
 `vw_revert_last` step undoes it. Needs a selection, so ask the user to select first;
 pass `uuids` to name the objects instead.
 
+To review what is in the drawing, `vw_list_cables(position=None)` (read-only):
+`strands` start at a splitter output and follow the cables lamp to lamp, with
+`length_m` and the `parts` Spotlight picked; `parts` at top level is the pick list
+(count per cable type and name), `without_part` counts cables with no stock cable
+(no cable stock in the document, or parts not rebuilt).
+
 ### Channel hookup from a spreadsheet
 1. Ask for a `.csv`/`.tsv` export of the sheet (first row = headers).
 2. `vw_import_hookup(path, key="channel")` (dry run): show the user the

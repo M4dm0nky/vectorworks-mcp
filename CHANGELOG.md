@@ -36,6 +36,10 @@ Dimensions
 
 Cables
 
+- New tool `vw_list_cables` (built offline 2026-11-28, live check pending): read-only
+  overview of all Spotlight cables grouped into strands (from a splitter output,
+  lamp to lamp), with measured length, the stock cable Spotlight picked, a pick
+  list of parts and `without_part`. Optional `position` filter.
 - New tool `vw_insert_data_cables` (live 2026-11-28 on VW 2027 German: two strands from one splitter, stock cable picked by Spotlight via RebuildCableParts, OutputUUIDn written, revert verified):
   draws DMX data cables (Spotlight `CableObject`) between the selected splitter
   (`DistributorObject`) and lamps, or lamps only. The chain starts at the splitter,

@@ -2293,6 +2293,182 @@ def insert_data_cables(uuids=None, connector="XLR5M"):
     return result
 
 
+def _natural_key(text):
+    """Sort key where numbers compare as numbers ("2m" before "10m", "1,5m" before "2m")."""
+    import re
+    key = []
+    for p in re.split(r"(\d+(?:[.,]\d+)?)", _str(text)):
+        if re.match(r"^\d", p):
+            key.append((0, float(p.replace(",", ".")), ""))
+        else:
+            key.append((1, 0.0, p.lower()))
+    return key
+
+
+def _parse_used_parts(raw):
+    """The UsedParts text of a CableObject ("5 Pin DMX 3m : 1") as [{name, count}].
+    The separator between several parts is not known (live 2026-11-28 only saw
+    one), so ";", newlines and commas that are not inside a number ("1,5m")
+    all separate; a part without ": n" counts once."""
+    import re
+    out = []
+    for chunk in re.split(r"[;\n]", _str(raw)):
+        for piece in re.split(r"(?<!\d),|,(?!\d)", chunk):
+            piece = piece.strip()
+            if not piece:
+                continue
+            name, count = piece, 1
+            if ":" in piece:
+                head, tail = piece.rsplit(":", 1)
+                if tail.strip().isdigit():
+                    name, count = head.strip(), int(tail.strip())
+            if name:
+                out.append({"name": name, "count": count})
+    return out
+
+
+def cable_overview(cables, objects, outputs):
+    """Group CableObjects into strands. Pure.
+    cables: [{uuid, cable_type, start, end, length_m, spare_m, parts_total_m,
+    used_parts, part_ids, start_connector, end_connector}]; objects: {uuid:
+    {kind "distributor"|"lamp"|"other", label, position}}; outputs:
+    {distributor uuid: {cable uuid: output number}}.
+    A strand starts at a cable that leaves a splitter (ordered by splitter label,
+    then output number, cables on no output last) and follows end -> start links
+    of the same cable type. A cable that starts anywhere else and is nobody's
+    end starts a loose strand; whatever is left (cycles, branches) is picked up in
+    input order, so every cable lands in exactly one strand."""
+    def info(u):
+        return objects.get(u) or {}
+
+    def label(u):
+        return info(u).get("label") or "?"
+
+    is_dist = lambda u: info(u).get("kind") == "distributor"
+    used, strands = set(), []
+    by_start = {}
+    for c in cables:
+        by_start.setdefault((c["cable_type"], c["start"]), []).append(c)
+    ends = set((c["cable_type"], c["end"]) for c in cables)
+
+    def follow(first, distributor, output):
+        chain, cur = [], first
+        while cur is not None and cur["uuid"] not in used:
+            used.add(cur["uuid"])
+            chain.append(cur)
+            cur = next((n for n in by_start.get((cur["cable_type"], cur["end"]), [])
+                        if n["uuid"] not in used), None)
+        rows, lamps = [], set()
+        for c in chain:
+            for u in (c["start"], c["end"]):
+                if info(u).get("kind") == "lamp":
+                    lamps.add(u)
+            parts = _parse_used_parts(c.get("used_parts"))
+            rows.append({"uuid": c["uuid"], "start_label": label(c["start"]),
+                         "end_label": label(c["end"]), "start_uuid": c["start"],
+                         "end_uuid": c["end"], "length_m": c["length_m"],
+                         "spare_m": c.get("spare_m", 0.0),
+                         "parts_total_m": c.get("parts_total_m", 0.0),
+                         "parts": parts, "used_parts": _str(c.get("used_parts"))})
+        d = None
+        if distributor is not None:
+            d = {"uuid": distributor, "label": label(distributor)}
+        strands.append({"cable_type": first["cable_type"], "distributor": d, "output": output,
+                        "cables": rows,
+                        "measured_m": round(sum(c["length_m"] for c in chain), 4),
+                        "stock_m": round(sum(float(c.get("parts_total_m") or 0.0) for c in chain), 4),
+                        "lamp_count": len(lamps)})
+
+    def out_no(c):
+        return outputs.get(c["start"], {}).get(c["uuid"])
+
+    starters = [(i, c) for i, c in enumerate(cables) if is_dist(c["start"])]
+    starters.sort(key=lambda ic: (_natural_key(label(ic[1]["start"])), ic[1]["start"],
+                                  out_no(ic[1]) is None, out_no(ic[1]) or 0, ic[0]))
+    for _i, c in starters:
+        if c["uuid"] not in used:
+            follow(c, c["start"], out_no(c))
+    for c in cables:
+        if c["uuid"] not in used and not is_dist(c["start"]) and (c["cable_type"], c["start"]) not in ends:
+            follow(c, None, None)
+    for c in cables:
+        if c["uuid"] not in used:
+            follow(c, None, None)
+
+    totals, without = {}, 0
+    for c in cables:
+        parts = _parse_used_parts(c.get("used_parts"))
+        if not parts:
+            without += 1
+        for p in parts:
+            k = (c["cable_type"], p["name"])
+            totals[k] = totals.get(k, 0) + p["count"]
+    parts_out = [{"cable_type": t, "name": n, "count": totals[(t, n)]}
+                 for t, n in sorted(totals, key=lambda k: (k[0].lower(), _natural_key(k[1])))]
+    return {"strands": strands, "parts": parts_out, "without_part": without,
+            "cable_count": len(cables),
+            "measured_m": round(sum(c["length_m"] for c in cables), 4),
+            "stock_m": round(sum(float(c.get("parts_total_m") or 0.0) for c in cables), 4)}
+
+
+def list_cables(position=None):
+    """Read-only: every Spotlight CableObject grouped into strands (see
+    cable_overview). `position`: only strands with a lamp on that Position.
+    Writes nothing."""
+    to_m = _doc_to_m()
+    rec = lambda h, name: _str(vs.GetRField(h, CABLE, name))
+    cables = []
+    for h in all_objects("(PON='%s')" % CABLE):
+        cables.append({
+            "uuid": h_uuid(h), "cable_type": rec(h, "CableType"),
+            "start": rec(h, "StartObjectUUID"), "end": rec(h, "EndObjectUUID"),
+            "length_m": round(_dim_to_doc(rec(h, "Length")) * to_m, 4),
+            "spare_m": round(_dim_to_doc(rec(h, "Spare")) * to_m, 4),
+            "parts_total_m": round(_dim_to_doc(rec(h, "LengthPartsTotal")) * to_m, 4),
+            "used_parts": rec(h, "UsedParts"), "part_ids": rec(h, "UsedPartsOrdered"),
+            "start_connector": rec(h, "StartConector"), "end_connector": rec(h, "EndConnector")})
+    objects = {}
+    for c in cables:
+        for u in (c["start"], c["end"]):
+            if not u or u in objects:
+                continue
+            h = vs.GetObjectByUuid(u)
+            if _is_nil(h):
+                continue
+            plug = pio_name(h)
+            if plug == DISTRIBUTOR:
+                objects[u] = {"kind": "distributor", "position": "",
+                              "label": _str(vs.GetRField(h, DISTRIBUTOR, "Name")) or "Splitter"}
+            elif plug == LD:
+                symbol = _str(vs.GetRField(h, LD, "Symbol Name"))
+                label = (_str(vs.GetRField(h, LD, "Unit Number")) or _str(vs.GetRField(h, LD, "Channel"))
+                         or _str(vs.GetRField(h, LD, "Inst Type")))
+                objects[u] = {"kind": "other" if symbol in (ZERO_SYMBOL, MARKER_SYMBOL) else "lamp",
+                              "label": label or symbol,
+                              "position": _str(vs.GetRField(h, LD, "Position"))}
+    outputs = {}
+    for h in all_objects("(PON='%s')" % DISTRIBUTOR):
+        table = {}
+        for n in range(1, 17):
+            cu = _str(vs.GetRField(h, DISTRIBUTOR, "OutputUUID%d" % n)).strip()
+            if cu:
+                table[cu] = n
+        outputs[h_uuid(h)] = table
+    result = cable_overview(cables, objects, outputs)
+    if position is not None:
+        keep = []
+        for s in result["strands"]:
+            us = set()
+            for c in s["cables"]:
+                us.update((c["start_uuid"], c["end_uuid"]))
+            if any(objects.get(u, {}).get("kind") == "lamp" and objects[u]["position"] == position
+                   for u in us):
+                keep.append(s)
+        result["strands"] = keep
+    result["document"] = current_document()
+    return result
+
+
 # ---- lighting devices -------------------------------------------------------------
 # A Lighting Device is made the way Spotlight's insertion tool does it (live
 # 2026-11-17): place the fixture symbol, select it, run the "Convert to

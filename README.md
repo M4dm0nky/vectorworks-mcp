@@ -145,6 +145,7 @@ Vectorworks restart. Claude Code users keep using the installer script.
 | `vw_dimension_position` | Linear dimensions for the lamps on one truss or position: from the start, from the stage centre line, or as a chain |
 | `vw_measure_position` | Distance of every lamp on a position from a zero marker (Lighting Devices named `Nullpunkt` / `Messpunkt`), written into a device field such as User Field 6 |
 | `vw_insert_data_cables` | DMX data cables between the selected splitter and lamps (or lamps only): ordered along the truss, routed up to the truss and down again, length written into each cable; existing pairs are skipped (`dry_run` previews) |
+| `vw_list_cables` | Read-only cable overview: the cables grouped into strands (splitter output, then lamp to lamp) with measured length and the stock cable Spotlight picked, plus a pick list of cable parts and the count of cables without a stock cable |
 | `vw_insert_hoists`, `vw_list_hoists` | Place Spotlight hoists at points with ID, location, function and hook height, data copied from the hoist symbol; rigging inventory with capacities |
 | `vw_insert_stage_decks` | Build a platform or riser from Spotlight Stage Deck objects: columns x rows of a deck size at a height, leg style, purpose |
 | `vw_insert_platform` | Platform and steps in one call: decks plus a flight of Stage Steps centred on a chosen edge, rails, class; one revertible step |

@@ -77,7 +77,11 @@ before changing anything that touches Vectorworks.
   `DistributorObject`). Never use `NurbsCurveGetNumPieces`, `DoMenuTextByName`
   with cable command names or any `vs.*Cable*` (Script Errors alert). Whether
   the splitter's `FixtureAt_n_*` fields fill is unverified. Notes: vs-notes
-  "Cables (2026-11-28)".
+  "Cables (2026-11-28)". Read side: `vwlib.cable_overview` (pure) +
+  `list_cables(position=None)` + `vw_list_cables` (built offline 2026-11-28, live
+  check pending): all `CableObject`s grouped into strands (splitter output, then
+  cable by cable via end -> start), stock-cable pick list `parts`, `without_part`;
+  read-only, no new `vs.*` calls.
 - `src/vwmcp/measure.py` + `vwlib.measure_plan` / `measure_position`
   (2026-11-28): `vw_measure_position` writes each device's signed distance (metres)
   from a zero point into a Lighting Device field (default User Field 6) through
