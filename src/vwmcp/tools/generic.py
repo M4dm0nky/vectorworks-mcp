@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -57,7 +58,8 @@ def vw_ping() -> dict:
     """Check that Vectorworks answers: one tiny job through the bridge.
 
     Read-only. Returns {vectorworks_version, build, document (the active one),
-    bridge_version, documents (all open ones), warning?}. The warning says when
+    bridge_version, documents (all open ones; on Windows only the active one),
+    warning?}. The warning says when
     the installed bridge is older than this server expects or when this
     Vectorworks version is untested. Call it once at session start, after
     vw_list_documents. If it fails or times out, call vw_doctor (which never
@@ -86,6 +88,9 @@ def vw_ping() -> dict:
         )
     if warnings:
         out["warning"] = " ".join(warnings)
+    if sys.platform != "darwin":
+        out["documents"] = [out["document"]]  # no AppleScript here: only the active one is known
+        return out
     try:
         out["documents"] = documents.list_documents()["documents"]
     except Exception as e:  # noqa: BLE001  (AppleScript trouble must not fail a ping)
@@ -292,16 +297,38 @@ def _remember_active() -> None:
         pass  # a dialog may be open; listing still works without it
 
 
+def _list_active_document() -> dict:
+    """Windows and other non-macOS hosts: Vectorworks cannot be asked from
+    outside, so the list is the active document, read through the bridge (the
+    same document_info job the Mac uses to learn paths)."""
+    try:
+        info = vw("document_info")
+    except ToolError as e:
+        raise ToolError(
+            "On this platform the document list comes from Vectorworks itself (no AppleScript), "
+            "so Vectorworks must answer a job: open the MCP Listen dialog (or run MCP Run Job) "
+            f"and retry. Cause: {e}") from e
+    name, path = info.get("name", ""), info.get("path", "")
+    documents.remember(name, path)
+    paths = documents.load_paths()
+    return {"documents": [name], "active": name,
+            "paths": {name: paths[name]} if name in paths and Path(paths[name]).exists() else {}}
+
+
 @mcp.tool(annotations=READ)
 def vw_list_documents() -> dict:
     """List the documents open in Vectorworks, front to back, and which one is active.
 
-    Read-only; asks macOS from outside Vectorworks (no job, no Accessibility
-    permission). Returns {documents: [names], active, paths: {name: path}}
+    Read-only. On macOS this asks the system from outside Vectorworks (no job, no
+    Accessibility permission); on Windows there is no such call, so one small job
+    reads the active document and only that one is listed (MCP Listen must be
+    open). Returns {documents: [names], active, paths: {name: path}}
     for the paths this server has learned. Every other tool works on the
     active document, so call this at session start and before writes; switch
-    with vw_switch_document. Fails with "No document is open" when only the
-    start screen shows."""
+    with vw_switch_document (macOS only). Fails with "No document is open" when
+    only the start screen shows."""
+    if sys.platform != "darwin":
+        return _list_active_document()
     _remember_active()
     try:
         return documents.list_documents()

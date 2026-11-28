@@ -26,6 +26,11 @@ Dimensions
 
 Windows: MCP Listen
 
+- `vw_list_documents` works on Windows: it lists the active document only (read
+  through the bridge, so MCP Listen must be open; the error says so) instead of
+  failing with the macOS-only message. `vw_ping` reports `documents: [active]`
+  without a second job. `vw_switch_document` / `vw_open_document` stay macOS-only.
+
 - New menu command **MCP Listen** (`vwmcp_bridge.listen()`). It opens a modal
   dialog whose timer ticks run the queued jobs, so Windows needs no manual
   "MCP Run Job" per request. The dialog shows "Jobs run: N".

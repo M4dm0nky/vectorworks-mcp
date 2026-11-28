@@ -91,7 +91,10 @@ before changing anything that touches Vectorworks.
   flag: document tabs behind the front one are invisible windows named
   `*.vwx`; `open POSIX file` opens or fronts a file, an older file comes
   back as an unsaved `<name>_v2027.vwx` copy); remembers document paths in
-  `VWMCP_HOME/document_paths.json`. Write tools take `document=` and call
+  `VWMCP_HOME/document_paths.json`. On Windows (no AppleScript) `vw_list_documents`
+  is answered in `tools/generic.py` from one `document_info` job and lists only
+  the active document (MCP Listen must be open); `vw_ping` reuses its own job's
+  document; switch/open stay macOS-only. Write tools take `document=` and call
   `app.require_document` first (new write tools should too). Every write
   that creates objects ends with `app.refresh_objects` (a follow-up job that
   resets new plug-in objects: VW 2027 paints them only then).

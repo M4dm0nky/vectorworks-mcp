@@ -4,9 +4,12 @@ from pathlib import Path
 import pytest
 import vwmcp_bridge
 
-from vwmcp import app
+from vwmcp import app, documents as _documents
 from vwmcp.tools import generic as server
 from vwmcp.client import Bridge
+
+
+REAL_LIST_DOCUMENTS = _documents.list_documents  # the autouse fixture below replaces it
 
 
 class Runner:
@@ -186,7 +189,8 @@ def test_exec_python_needs_exactly_one_of_code_and_path(tmp_path):
 
 
 
-def test_ping_lists_open_documents():
+def test_ping_lists_open_documents(monkeypatch):
+    monkeypatch.setattr("sys.platform", "darwin")  # the AppleScript listing is macOS only
     out = server.vw_ping()
     assert out["documents"] == ["Plot.vwx", "Other.vwx"]
     assert out["document"] == "Plot.vwx"
@@ -198,6 +202,7 @@ def test_ping_document_listing_failure_is_soft(monkeypatch):
     def boom():
         raise documents.DocumentsError("osascript failed")
 
+    monkeypatch.setattr("sys.platform", "darwin")
     monkeypatch.setattr(documents, "list_documents", boom)
     out = server.vw_ping()
     assert "documents" not in out
@@ -374,3 +379,60 @@ def test_exec_python_can_allow_dialogs(bridge_with_fake, monkeypatch):
     seen.clear()
     server.vw_exec_python("1", modifies_document=False, allow_dialogs=True)  # raw path (_run_raw)
     assert seen["allow_dialogs"] is True
+
+
+# ---- Windows: no AppleScript, the active document comes from the bridge ----
+
+def test_ping_on_windows_reuses_its_own_document_and_sends_no_second_job(monkeypatch):
+    from vwmcp import documents
+
+    monkeypatch.setattr("sys.platform", "win32")
+
+    def never(*a, **k):
+        raise AssertionError("no AppleScript listing and no second job on Windows")
+
+    monkeypatch.setattr(documents, "list_documents", never)
+    monkeypatch.setattr(server, "vw", never)
+    out = server.vw_ping()
+    assert out["documents"] == ["Plot.vwx"] and out["document"] == "Plot.vwx"
+    assert "documents_error" not in out
+
+
+def test_list_documents_on_windows_returns_only_the_active_document(monkeypatch, tmp_path):
+    from vwmcp import documents
+
+    plot = tmp_path / "Plot.vwx"
+    plot.write_text("x")
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr(documents, "STATE", tmp_path / "paths.json")
+    monkeypatch.setattr(server, "vw", lambda fn, **kw: {"name": "Plot.vwx", "path": str(plot)})
+    out = server.vw_list_documents()
+    assert out == {"documents": ["Plot.vwx"], "active": "Plot.vwx", "paths": {"Plot.vwx": str(plot)}}
+    assert documents.load_paths() == {"Plot.vwx": str(plot)}      # remembered like on the Mac
+
+
+def test_list_documents_on_windows_without_a_running_bridge_names_mcp_listen(monkeypatch):
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    def timeout(fn, **kw):
+        raise ToolError("Vectorworks did not run the job within 120 s")
+
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr(server, "vw", timeout)
+    with pytest.raises(ToolError, match=r"(?s)comes from Vectorworks itself.*MCP Listen"):
+        server.vw_list_documents()
+
+
+def test_switch_and_open_stay_macos_only(monkeypatch, tmp_path):
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from vwmcp import documents
+
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr(documents, "list_documents", REAL_LIST_DOCUMENTS)
+    monkeypatch.setattr(server, "vw", lambda fn, **kw: {"name": "Plot.vwx", "path": ""})
+    (tmp_path / "Other.vwx").write_text("x")
+    with pytest.raises(ToolError, match="only available on macOS"):
+        server.vw_switch_document("Other")
+    with pytest.raises(ToolError, match="only available on macOS"):
+        server.vw_open_document(str(tmp_path / "Other.vwx"))
