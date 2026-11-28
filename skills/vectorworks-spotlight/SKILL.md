@@ -83,6 +83,11 @@ Markers (Nullpunkt, Messpunkt) are ignored; power cables: see below (`vw_insert_
 `vw_revert_last` step undoes it. Needs a selection, so ask the user to select first;
 pass `uuids` to name the objects instead.
 
+Cable style: both cable tools set a cable plug-in style on every cable (the result's
+`cable_style`): DMX "Data XLR5-XLR5", Schuko "Jumper Schuko", TRUE1 the document's TRUE1
+style; missing standard styles are imported from Vectorworks' Cable.vwx. The style decides
+the connector and so whether Spotlight picks a stock cable. Pass `style=` for another one.
+
 ### Power cables from a plug box
 The user selects ONE plug box and the lamps to power. `vw_insert_power_cables(
 dry_run=True, mode=...)` shows `distributor.sockets`/`used`, `lamps` left to right
