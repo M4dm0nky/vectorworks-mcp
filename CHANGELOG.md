@@ -14,6 +14,11 @@ Cables in Vectorworks 2026
   sockets reported in `notes`, existing data pairs, `vw_list_cables` strands. Symbols get no
   `OutputUUIDn` writes.
 - Socket count also reads "6x" / "12 x"; `distributor.kind` ("plugin" or "symbol") in the power plan.
+- Scripted cables get `__StartConnectorUUID` (the "Output n" `ElectricComponent_Output` of the
+  plug box's symbol definition). Vectorworks 2026 overwrites the plug box's `OutputUUID1` when a
+  scripted cable regenerates, so `vw_insert_power_cables` / `vw_insert_data_cables` re-set the
+  intended `OutputUUIDn` table in a follow-up job and report `distributor_outputs_verified` /
+  `distributor_outputs_mismatch`; `vw_revert_last` re-applies the distributor fields in a second job.
 
 Windows
 

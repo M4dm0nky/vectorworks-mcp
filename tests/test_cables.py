@@ -422,6 +422,8 @@ class FakeVW:
             return "Plot.vwx"
         if fn == "revert":
             return {"document": "Plot.vwx", "reverted": len(kw["ops"])}
+        if fn == "reapply_fields":
+            return {"reapplied": len(kw["items"])}
         raise AssertionError(fn)
 
 
@@ -453,9 +455,12 @@ def test_write_journals_created_and_the_splitter_field_and_refreshes(fake):
     assert fake.calls[-1] == ("refresh_objects", {"uuids": ["c1", "c2"]})
     r = generic.vw_revert_last()
     assert r["reverted_tool"] == "vw_insert_data_cables"
-    assert fake.calls[-1][1]["ops"] == [
+    assert next(c for c in fake.calls if c[0] == "revert")[1]["ops"] == [
         {"op": "created", "uuid": "c1"}, {"op": "created", "uuid": "c2"},
         {"op": "fields", "uuid": "s", "record": "DistributorObject", "before": {"OutputUUID2": ""}}]
+    assert fake.calls[-1] == ("reapply_fields", {"items": [
+        {"uuid": "s", "record": "DistributorObject", "values": {"OutputUUID2": ""}}]})
+    assert r["distributor_reapplied"] == 1
 
 
 def test_nothing_to_draw_is_not_journaled(fake):

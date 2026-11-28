@@ -831,6 +831,15 @@ def vw_revert_last(
         journal.record(entry["document"], entry["tool"], entry["ops"])  # put it back
         raise
     out = {"reverted_tool": entry["tool"], **result}
+    # VW 2026 regenerates cables after the revert job and may overwrite the plug box again
+    # (live 2026-11-28): write the journaled DistributorObject fields once more in a second job.
+    dist = [{"uuid": op["uuid"], "record": op["record"], "values": op["before"]}
+            for op in ops if op.get("op") == "fields" and op.get("record") == "DistributorObject"]
+    if dist:
+        try:
+            out["distributor_reapplied"] = vw("reapply_fields", items=dist)["reapplied"]
+        except ToolError as e:
+            out["note"] = f"Plugbox-Felder konnten nicht erneut gesetzt werden: {e}"
     if entry["tool"] == "vw_exec_python":
         out["note"] = (
             "Deleted the objects that vw_exec_python call created. Changes it made "

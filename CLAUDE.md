@@ -108,8 +108,11 @@ before changing anything that touches Vectorworks.
   `_UniverseAddress` / `_UnitNumber` / `_Dimmer` (from the first lamp of the
   socket). The tool writes all of them (Circuit Number on every lamp of the socket,
   daisy-chained ones too; revert op `fields`, records "DistributorObject" and
-  "Lighting Device"). The internal `__StartConnectorUUID` stays empty (not an
-  object in the document, not derivable). A socket whose `OutputUUIDn` names a
+  "Lighting Device"). `__StartConnectorUUID` = the uuid of the "Output n"
+  `ElectricComponent_Output` in the plug box's symbol definition (VW 2026); VW 2026 also
+  overwrites `OutputUUID1` when a scripted cable regenerates, so the tools re-set and
+  verify the table in a follow-up job (`fix_distributor_outputs`, vs-notes "Cables in
+  Vectorworks 2026"). A socket whose `OutputUUIDn` names a
   deleted cable counts as free. Socket count from the plug box name/symbol
   ("<n>-way", fallback 16, `sockets=` overrides). Modes left / right / center /
   manual (several lamps on a socket are daisy-chained, nearest to the box first).

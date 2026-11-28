@@ -2354,6 +2354,86 @@ def _existing_cable_pairs(cable_type):
     return set(frozenset((c["start"], c["end"])) for c in _cables_of_type(cable_type))
 
 
+OUTPUT_COMPONENT = "ElectricComponent_Output"
+OUTPUT_SLOTS = 16
+
+
+def _output_component_uuids(dist_h):
+    """{n: uuid} of the ElectricComponent_Output objects in the symbol definition of the
+    DistributorObject (live 2026-11-28, VW 2026): the one whose record Name reads "Output n"
+    (case-insensitive) is socket n; when none is named that way they count in order of
+    appearance. A hand-drawn cable's __StartConnectorUUID is exactly this uuid. {} when the
+    distributor has no symbol, it is not in the document or it holds no output."""
+    sym = _str(vs.GetRField(dist_h, DISTRIBUTOR, "Symbol")).strip()
+    if not sym:
+        return {}
+    sd = vs.GetObject(sym)
+    if _is_nil(sd):
+        return {}
+    rows = []
+    h = vs.FInSymDef(sd)
+    while not _is_nil(h):
+        if pio_name(h) == OUTPUT_COMPONENT:
+            rows.append((_output_number(vs.GetRField(h, OUTPUT_COMPONENT, "Name")), h_uuid(h)))
+        h = vs.NextObj(h)
+    named = dict((n, u) for n, u in rows if n is not None)
+    if named:
+        return named
+    return dict((i + 1, u) for i, (_n, u) in enumerate(rows))
+
+
+def _output_slots(dist_h):
+    """{n: OutputUUIDn (stripped)} for n in 1..OUTPUT_SLOTS."""
+    return dict((n, _str(vs.GetRField(dist_h, DISTRIBUTOR, "OutputUUID%d" % n)).strip())
+                for n in range(1, OUTPUT_SLOTS + 1))
+
+
+def _expected_outputs(pre, written):
+    """The OutputUUIDn table intended after an insert, {"1": ..., ...} up to the last
+    occupied slot (at least slot 1): the values read before (stale ones included) with the
+    newly drawn cables {socket: uuid} on their sockets."""
+    table = dict(pre)
+    table.update(written)
+    top = max([1] + [n for n, v in table.items() if v])
+    return dict((str(n), table[n]) for n in range(1, top + 1))
+
+
+def fix_distributor_outputs(distributor, outputs):
+    """Follow-up job for VW 2026 (live 2026-11-28): the regen of a scripted cable writes its
+    uuid into the plug box's OutputUUID1, also after the creating job ends. A separate job
+    that only sets OutputUUIDn and resets the plug box sticks. outputs {"1": uuid or "", ...}
+    (JSON string keys) is written exactly as given. Returns {"before": {n: value},
+    "after": {n: value}} (re-read in this job)."""
+    h = handle(distributor)
+    slots = sorted(outputs, key=int)
+    before = dict((n, _str(vs.GetRField(h, DISTRIBUTOR, "OutputUUID%d" % int(n)))) for n in slots)
+    for n in slots:
+        vs.SetRField(h, DISTRIBUTOR, "OutputUUID%d" % int(n), _str(outputs[n]))
+    vs.ResetObject(h)
+    after = dict((n, _str(vs.GetRField(h, DISTRIBUTOR, "OutputUUID%d" % int(n)))) for n in slots)
+    return {"before": before, "after": after}
+
+
+def read_distributor_outputs(distributor, slots):
+    """{n: OutputUUIDn} for the given slot numbers (strings), read-only."""
+    h = handle(distributor)
+    return dict((_str(n), _str(vs.GetRField(h, DISTRIBUTOR, "OutputUUID%d" % int(n)))) for n in slots)
+
+
+def reapply_fields(items):
+    """Write [{uuid, record, values}] again (a second job after revert: VW 2026 regenerates
+    cables after the revert job and may overwrite the plug box). Missing objects are skipped;
+    returns {"reapplied": n}."""
+    n = 0
+    for it in items:
+        h = vs.GetObjectByUuid(it["uuid"])
+        if _is_nil(h):
+            continue
+        _write_fields(h, it["record"], it["values"])
+        n += 1
+    return {"reapplied": n}
+
+
 def _draw_cable(layer_h, points, length, cable_type, connector, start_uuid, end_uuid, comma,
                 handles, style=()):
     """Draw one CableObject (recipe live 2026-11-28) on the layer of layer_h, append
@@ -2445,18 +2525,25 @@ def insert_data_cables(uuids=None, connector="XLR5M"):
                     break
             else:
                 raise RuntimeError("all 16 outputs of the splitter are in use; nothing was drawn")
+    pre = comp = slot = None
+    if dist_info is not None:
+        pre, comp = _output_slots(dist_h), _output_component_uuids(dist_h)
+        slot = int(dist_info["field"][len("OutputUUID"):])
     prev_layer = _str(vs.GetLName(vs.ActLayer()))
-    handles, created = [], []
+    handles, created, written = [], [], {}
     try:
         for r, p in todo:
+            at_dist = dist_info is not None and r["start"] == dist_info["uuid"]
+            style = (("__StartConnectorUUID", comp[slot]),) if at_dist and slot in comp else ()
             h = _draw_cable(by_uuid[r["start"]], p["points"], p["length"], "DataCable", connector,
-                            r["start"], r["end"], comma, handles)
+                            r["start"], r["end"], comma, handles, style)
             cu = h_uuid(h)
             created.append(cu)
             r["cable_uuid"] = cu
-            if dist_info is not None and r["start"] == dist_info["uuid"]:
+            if at_dist:
                 vs.SetRField(dist_h, DISTRIBUTOR, dist_info["field"], cu)
                 vs.ResetObject(dist_h)
+                written[slot] = cu
     except Exception:
         for h in handles:
             vs.DelObject(h)
@@ -2469,6 +2556,11 @@ def insert_data_cables(uuids=None, connector="XLR5M"):
             _activate_layer(prev_layer)
     result["created"] = created
     result["distributor"] = dist_info if created and dist_info is not None else None
+    if created and written:
+        # VW 2026 overwrites OutputUUID1 when a scripted cable regenerates: the tool settles
+        # the table in a follow-up job (fix_distributor_outputs); slot 1 is journaled for it.
+        result["distributor_outputs_expected"] = _expected_outputs(pre, written)
+        result["distributor_outputs_before"] = {"OutputUUID1": pre[1], dist_info["field"]: dist_info["before"]}
     return result
 
 
@@ -2728,6 +2820,9 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
     dh = by_uuid[box_uuid]
     is_plugin = result["distributor"]["kind"] == "plugin"
     style = _power_style(connector=connector) if todo else ()
+    pre = _output_slots(dh) if todo and is_plugin else None
+    comp = _output_component_uuids(dh) if todo and is_plugin else {}
+    written = {}
     prev_layer = _str(vs.GetLName(vs.ActLayer()))
     handles, created, box_before, lamp_before = [], [], {}, {}
 
@@ -2738,14 +2833,17 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
 
     try:
         for r, p in todo:
+            at_box = is_plugin and r["start"] == box_uuid
+            extra = (("__StartConnectorUUID", comp[r["socket"]]),) if at_box and r["socket"] in comp else ()
             h = _draw_cable(dh, p["points"], p["length"], POWER_CABLE, connector, r["start"],
-                            r["end"], comma, handles, style)
+                            r["end"], comma, handles, tuple(style) + extra)
             cu = h_uuid(h)
             created.append(cu)
             r["cable_uuid"] = cu
             n, lamp = r["socket"], lamp_items[r["end"]]
-            if is_plugin and r["start"] == box_uuid:
+            if at_box:
                 set_box("OutputUUID%d" % n, cu)
+                written[n] = cu
                 for suffix, value in (("Position", lamp["position"]), ("UniverseAddress", lamp["ua"]),
                                       ("UnitNumber", lamp["unit_number"]), ("Dimmer", lamp["dimmer"])):
                     set_box("FixtureAt_%d_%s" % (n, suffix), value)
@@ -2768,6 +2866,10 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
         if prev_layer and prev_layer != _str(vs.GetLName(vs.ActLayer())):
             _activate_layer(prev_layer)
     result["created"] = created
+    if created and box_before:
+        # slot 1 is journaled too: the VW 2026 hijack (see fix_distributor_outputs) may touch it
+        box_before.setdefault("OutputUUID1", pre[1])
+        result["distributor_outputs_expected"] = _expected_outputs(pre, written)
     result["distributor"] = ({"uuid": box_uuid, "before": box_before} if created and box_before else None)
     result["lamps_written"] = [{"uuid": u, "before": b} for u, b in lamp_before.items()]
     return result

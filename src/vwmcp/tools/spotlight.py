@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -15,6 +16,8 @@ from pydantic import Field
 from vwmcp import app, hookup, lightwright, mvr
 from vwmcp.app import READ, WRITE, mcp, vw
 from vwmcp.measure import FORBIDDEN_FIELDS, format_distance
+
+log = logging.getLogger(__name__)
 
 # Shared description of the `document` guard parameter of the write tools.
 DOC = ("Name of the document this call is meant for (as vw_list_documents shows it, with or "
@@ -206,6 +209,33 @@ def vw_measure_position(
             "written": write, "axis_source": data["axis_source"], "count": len(rows), "rows": rows}
 
 
+def _settle_distributor(out: dict) -> None:
+    """VW 2026 writes a regenerating scripted cable's uuid into the plug box's OutputUUID1
+    (live 2026-11-28), also in the regen after the creating job. After the refresh job:
+    one job sets the intended OutputUUIDn table (distributor_outputs_expected) and resets
+    the box, one more reads it back. Adds distributor_outputs_verified / _mismatch to `out`;
+    a mismatch or a failed job is reported in notes, never raised. Symbol distributors and
+    inserts without a plug-in distributor have no expected table: nothing runs."""
+    expected, dist = out.get("distributor_outputs_expected"), out.get("distributor")
+    if not expected or not dist:
+        return
+    mismatch: dict[str, list[str]] = {}
+    try:
+        vw("fix_distributor_outputs", distributor=dist["uuid"], outputs=expected)
+        actual = vw("read_distributor_outputs", distributor=dist["uuid"], slots=list(expected))
+        mismatch = {n: [want, actual.get(n, "")] for n, want in expected.items()
+                    if actual.get(n, "") != want}
+        ok = not mismatch
+    except ToolError as e:
+        log.warning("distributor follow-up failed: %s", e)
+        ok = False
+    out["distributor_outputs_verified"] = ok
+    out["distributor_outputs_mismatch"] = mismatch
+    if not ok:
+        out["notes"] = [*out.get("notes", []),
+                        "Plugbox-Ausgänge stimmen nach dem Neuaufbau nicht (Vectorworks 2026)"]
+
+
 @mcp.tool(annotations=WRITE)
 def vw_insert_data_cables(
     uuids: Annotated[list[str] | None, Field(description=(
@@ -234,7 +264,9 @@ def vw_insert_data_cables(
     Undo with vw_revert_last. Returns {document, position, axis_source, selection:
     {distributors, lamps, ignored}, order: [{uuid, kind, label}], cables: [{start,
     end, start_label, end_label, length_m, exists, cable_uuid?}], total_length_m,
-    notes, written, created: [uuid], distributor: {uuid, field, before} or null}.
+    notes, written, created: [uuid], distributor: {uuid, field, before} or null,
+    distributor_outputs_verified? / distributor_outputs_mismatch? (plug-in splitter: the
+    OutputUUIDn table is re-set and re-read after Vectorworks 2026 rewrote it)}.
     """
     if dry_run:
         return {**vw("plan_data_cables", uuids=uuids), "written": False}
@@ -246,9 +278,10 @@ def vw_insert_data_cables(
         d = out.get("distributor")
         if d:
             ops.append({"op": "fields", "uuid": d["uuid"], "record": "DistributorObject",
-                        "before": {d["field"]: d["before"]}})
+                        "before": out.get("distributor_outputs_before") or {d["field"]: d["before"]}})
         app.get_journal().record(out["document"], "vw_insert_data_cables", ops)
         app.refresh_objects(created)
+        _settle_distributor(out)
     return {**out, "written": bool(created)}
 
 
@@ -299,7 +332,8 @@ def vw_insert_power_cables(
     right, mode, assignment: [{socket, lamps}], connectors: [{name, count}] and
     connector_default (the document's power cables, most used first), cables: [{socket, start, end, start_label,
     end_label, length_m, exists, cable_uuid?}], unassigned, total_length_m, selection, notes,
-    written, created?}.
+    written, created?, distributor_outputs_verified? and distributor_outputs_mismatch? (plug-in
+    plug box: the OutputUUIDn table is re-set and re-read after Vectorworks 2026 rewrote it)}.
     """
     args: dict[str, Any] = {"uuids": uuids, "mode": mode, "assignments": assignments, "sockets": sockets}
     if mode == "manual" and not assignments:
@@ -326,6 +360,7 @@ def vw_insert_power_cables(
                         "before": lamp["before"]})
         app.get_journal().record(out["document"], "vw_insert_power_cables", ops)
         app.refresh_objects(created)
+        _settle_distributor(out)
     return {**out, "written": bool(created)}
 
 

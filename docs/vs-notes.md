@@ -1061,8 +1061,8 @@ box to a lamp, then a scripted one compared field by field):
   "Cable-Jumper-End Label", `TerminatorClass` "Cable-Jumper-Terminator", `LineStyle`
   "2", `MarkerStart` "2", `MarkerStart_Angle` "0", `MarkerEnd` "0". With them and a
   reset the scripted jumper matched the hand-drawn one in every compared field
-  except `Length` and the internal `__StartConnectorUUID`, which stays empty (not
-  an object in the document, cannot be derived).
+  except `Length` and the internal `__StartConnectorUUID` (empty at the time; it can be derived
+  in VW 2026, see "Cables in Vectorworks 2026").
 - What does NOT happen automatically for a scripted cable (verified: resetting
   cable, plug box and lamp does not produce it): on the lamp, Lighting Device field
   `Circuit Number` = "Output 1" (socket 1); on the plug box `OutputUUID<n>` = the
@@ -1150,6 +1150,33 @@ Read live in 31.7 German (test26.vwx); code built offline from it (fake-document
 - The lamps' `Circuit Number` stays empty for a hand-drawn cable. The plug box has no `OutputUUIDn`
   for it either.
 - `CableObject` and `Lighting Device` field names are the same as in 2027.
+
+Live 2026-11-28 (31.7 German, test26.vwx), second pass:
+
+- `__StartConnectorUUID` CAN be derived. The plug box's symbol definition
+  (`vs.GetObject(<DistributorObject field "Symbol">)`, walk `vs.FInSymDef` / `vs.NextObj`) holds
+  plug-in objects `ElectricComponent_Output` (record field "Name" = "Output 1".."Output 6",
+  "Connector" e.g. "NAC3FX-W and NAC3MX-W") and one `ElectricComponent_Input`. A hand-drawn cable
+  on output n has `__StartConnectorUUID` = `GetObjectUuid` of the `ElectricComponent_Output`
+  named "Output n" (verified for outputs 1 and 2); `StartObjectPort` stays "-1". vwlib writes it
+  (`_output_component_uuids`, matches "Output n" case-insensitively, else order of appearance;
+  data cables from a plug-in splitter use the same helper; nothing for symbol distributors or
+  when no component is found).
+- The hijack: in VW 2026 a regenerating scripted cable (its own `ResetObject` and the deferred
+  regen after the job) writes ITS uuid into the plug box's `OutputUUID1`, whatever
+  `__StartConnectorUUID` / `StartObjectPort` say and over any hand cable entered there (5 scripted
+  cables: `OutputUUID1` ended as the last one). Writing the right `OutputUUIDn` in the same job
+  does not help, the deferred regen overwrites again. Not in VW 2027.
+- What works: a SEPARATE follow-up job that only sets `OutputUUIDn` and resets the plug box (not
+  the cables); the values stay (re-read twice after seconds). So the insert tools run, after
+  `refresh_objects`, `fix_distributor_outputs(distributor, outputs)` with the full intended table
+  (`distributor_outputs_expected`: values read before the insert, slot 1 and stale entries
+  included, plus the new cables), then `read_distributor_outputs`; the tool result carries
+  `distributor_outputs_verified` and `distributor_outputs_mismatch {n: [expected, actual]}` (a
+  mismatch adds a note, never raises). The journal covers slot 1 and every changed slot, and
+  `vw_revert_last` re-applies the journaled DistributorObject fields in one more job
+  (`reapply_fields`). Symbol distributors and inserts without a plug-in distributor skip all of
+  this. Offline-tested with a fake that reproduces the hijack; the live pass is still to do.
 
 Consequences in vwlib: a distributor is a `DistributorObject` (source "plugin") or a type-15 symbol
 (source "symbol", label = `GetSymName`; with several symbols the one with Device Type
