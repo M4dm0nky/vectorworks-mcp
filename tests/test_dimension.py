@@ -177,6 +177,8 @@ class DimDoc:
                 continue
             if "T=86" in criteria and o["type"] != 86:
                 continue
+            if "T=15" in criteria and o["type"] != 15:
+                continue
             cb(h)
 
 

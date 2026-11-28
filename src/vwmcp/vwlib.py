@@ -2084,7 +2084,8 @@ def cable_plan(items, axis=None, truss_z=None):
     dists = [i for i in items if i["kind"] == "distributor"]
     lamps = [i for i in items if i["kind"] == "lamp"]
     if len(dists) > 1:
-        raise ValueError("select exactly one splitter or none (%d splitters selected)" % len(dists))
+        raise ValueError("select exactly one splitter or none (%d splitters selected: %s)"
+                         % (len(dists), ", ".join(str(i.get("label")) for i in dists)))
     if len(items) < 2:
         raise ValueError("select at least two objects (a splitter and lamps, or lamps only)")
     if not lamps:
@@ -2173,7 +2174,10 @@ def _cable_objects(uuids, dist_label="Splitter"):
     """Classify the selection for the cable tools: (items, ignored, by_uuid, n_dist,
     positions). items: [{uuid, x, y, z, kind "distributor"|"lamp", label, plus for
     lamps unit_number, inst_type, circuit, position, ua, dimmer}]; markers
-    and other objects go to ignored."""
+    and other objects go to ignored. A distributor is a DistributorObject (source
+    "plugin") or a plain symbol (type 15, source "symbol"; Vectorworks 2026 draws
+    splitters and some plug boxes that way). With several symbols the ones whose
+    EntEquipUniversal "Device Type" is "Distributor" win, the rest are ignored."""
     items, ignored, by_uuid = [], [], {}
     n_dist = 0
     positions = set()
@@ -2184,6 +2188,12 @@ def _cable_objects(uuids, dist_label="Splitter"):
         if plug == DISTRIBUTOR:
             label = _str(vs.GetRField(h, DISTRIBUTOR, "Name")) or dist_label
             kind = "distributor"
+            extra = {"source": "plugin"}
+            n_dist += 1
+        elif not plug and vs.GetTypeN(h) == 15:
+            label = _str(vs.GetSymName(h)) or dist_label
+            kind = "distributor"
+            extra = {"source": "symbol"}
             n_dist += 1
         elif plug == LD:
             symbol = _str(vs.GetRField(h, LD, "Symbol Name"))
@@ -2206,7 +2216,79 @@ def _cable_objects(uuids, dist_label="Splitter"):
         x, y, z = vs.GetSymLoc3D(h)
         items.append(dict({"uuid": u, "x": x, "y": y, "z": z, "kind": kind, "label": label}, **extra))
         by_uuid[u] = h
+    symbols = [i for i in items if i.get("source") == "symbol"]
+    if len(symbols) > 1:
+        def is_distro(i):
+            try:
+                return _str(vs.GetRField(by_uuid[i["uuid"]], "EntEquipUniversal",
+                                         "Device Type")).strip() == "Distributor"
+            except Exception:
+                return False
+        chosen = [i for i in symbols if is_distro(i)]
+        if chosen:
+            for i in symbols:
+                if i not in chosen:
+                    items.remove(i)
+                    ignored.append({"uuid": i["uuid"], "type": "Symbol", "name": i["label"]})
+                    n_dist -= 1
     return items, ignored, by_uuid, n_dist, positions
+
+
+# Vectorworks 2026 does not link a hand-drawn cable to its distributor: StartObjectUUID
+# is empty and the cable starts on the distributor (live 2026-11-28). Such a cable
+# belongs to the distributor whose insertion point lies within this distance of the
+# cable's first vertex, or whose bounding box contains it (the nearest wins).
+CABLE_START_TOL_M = 0.05
+OUTPUT_TEXT = r"^\s*Output\s+(\d+)\s*$"
+
+
+def _distributor_site(h):
+    """{uuid, x, y, bbox} of a distributor (its insertion point and bounding box)."""
+    x, y = vs.GetSymLoc3D(h)[:2]
+    try:
+        (x1, y1), (x2, y2) = vs.GetBBox(h)
+    except Exception:           # no box known: the insertion point alone
+        x1 = x2 = x
+        y1 = y2 = y
+    return {"uuid": h_uuid(h), "x": x, "y": y,
+            "bbox": (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))}
+
+
+def _resolve_cable_starts(cables, sites):
+    """Give every cable with an empty start the uuid of the site its first vertex lies
+    on (rule above); cables carry "point" (x, y) or None. Pure given the rows."""
+    import math
+    tol = CABLE_START_TOL_M / _doc_to_m()
+    for c in cables:
+        p = c.get("point")
+        if c["start"] or p is None:
+            continue
+        best = None
+        for s in sites:
+            d = math.hypot(p[0] - s["x"], p[1] - s["y"])
+            x1, y1, x2, y2 = s["bbox"]
+            if d <= tol or (x1 <= p[0] <= x2 and y1 <= p[1] <= y2):
+                if best is None or d < best[0]:
+                    best = (d, s["uuid"])
+        if best is not None:
+            c["start"] = best[1]
+            c["by_position"] = True
+    return cables
+
+
+def _output_number(text):
+    """3 from "Output 3", else None."""
+    import re
+    m = re.match(OUTPUT_TEXT, _str(text), re.I)
+    return int(m.group(1)) if m else None
+
+
+def _lamp_output(uuid):
+    """The socket named in the Circuit Number ("Output n") of the lamp `uuid`, or None."""
+    h = vs.GetObjectByUuid(uuid) if uuid else None
+    if h is None or _is_nil(h) or pio_name(h) != LD:
+        return None
+    return _output_number(vs.GetRField(h, LD, "Circuit Number"))
 
 
 def _cable_routing(items, positions, notes):
@@ -2234,15 +2316,26 @@ def _cable_routing(items, positions, notes):
     return axis, source, truss_z, position
 
 
-def _cables_of_type(cable_type):
-    """[{uuid, start, end, connector}] of every CableObject of that CableType."""
+def _cables_of_type(cable_type, sites=()):
+    """[{uuid, start, end, connector}] of every CableObject of that CableType. With
+    `sites` (_distributor_site rows) a cable with an empty start that begins on one of
+    them gets that distributor as start (see CABLE_START_TOL_M)."""
     out = []
     for h in all_objects("(PON='%s')" % CABLE):
         if _str(vs.GetRField(h, CABLE, "CableType")) == cable_type:
-            out.append({"uuid": h_uuid(h), "start": _str(vs.GetRField(h, CABLE, "StartObjectUUID")),
-                        "end": _str(vs.GetRField(h, CABLE, "EndObjectUUID")),
-                        "connector": _str(vs.GetRField(h, CABLE, "StartConector")).strip()})
-    return out
+            start = _str(vs.GetRField(h, CABLE, "StartObjectUUID")).strip()
+            row = {"uuid": h_uuid(h), "start": start,
+                   "end": _str(vs.GetRField(h, CABLE, "EndObjectUUID")),
+                   "connector": _str(vs.GetRField(h, CABLE, "StartConector")).strip()}
+            if sites and not start:
+                row["point"] = tuple(vs.GetSymLoc3D(h)[:2])
+            out.append(row)
+    return _resolve_cable_starts(out, sites) if sites else out
+
+
+def _selected_sites(items, by_uuid):
+    """Sites of the distributors among the cable tools' items."""
+    return [_distributor_site(by_uuid[i["uuid"]]) for i in items if i["kind"] == "distributor"]
 
 
 def _connector_summary(cables):
@@ -2298,7 +2391,7 @@ def _data_cable_plan(uuids):
     notes = []
     axis, source, truss_z, position = _cable_routing(items, positions, notes)
     plan = cable_plan(items, axis=axis, truss_z=truss_z)
-    data_cables = _cables_of_type("DataCable")
+    data_cables = _cables_of_type("DataCable", _selected_sites(items, by_uuid))
     existing = set(frozenset((c["start"], c["end"])) for c in data_cables)
     label_of = dict((i["uuid"], i["label"]) for i in items)
     kind_of = dict((i["uuid"], i["kind"]) for i in items)
@@ -2397,12 +2490,14 @@ MAX_SOCKETS = 16
 
 
 def _socket_count(name, symbol="", default=MAX_SOCKETS):
-    """Number of sockets from the plug box Name or Symbol ("6-way", "4 Way"), else 16."""
+    """Number of sockets from the plug box Name or Symbol ("6-way", "4 Way", "6x PCT 1",
+    "12 x Schuko"), else 16."""
     import re
     for text in (name, symbol):
-        m = re.search(r"(?<!\d)(\d+)[\s-]*way", _str(text), re.I)
-        if m and int(m.group(1)) >= 1:
-            return int(m.group(1))
+        for pattern in (r"(?<!\d)(\d+)[\s-]*way", r"(?<![\w.])(\d+)\s*x(?!\w)"):
+            m = re.search(pattern, _str(text), re.I)
+            if m and int(m.group(1)) >= 1:
+                return int(m.group(1))
     return default
 
 
@@ -2499,25 +2594,43 @@ def _power_cable_plan(uuids, mode, assignments, sockets):
     notes = []
     items, ignored, by_uuid, n_dist, positions = _cable_objects(uuids, "Plugbox")
     if n_dist != 1:
-        raise ValueError("select exactly one plug box and the lamps (%d plug boxes selected)" % n_dist)
+        names = ", ".join(str(i["label"]) for i in items if i["kind"] == "distributor")
+        raise ValueError("select exactly one plug box and the lamps (%d plug boxes selected%s)"
+                         % (n_dist, ": " + names if names else ""))
     box = next(i for i in items if i["kind"] == "distributor")
     lamps = [i for i in items if i["kind"] == "lamp"]
     dh = by_uuid[box["uuid"]]
+    is_plugin = box["source"] == "plugin"
     if sockets is None:
-        n_sock = _socket_count(box["label"], _str(vs.GetRField(dh, DISTRIBUTOR, "Symbol")))
+        n_sock = _socket_count(box["label"], _str(vs.GetRField(dh, DISTRIBUTOR, "Symbol"))
+                               if is_plugin else "")
     else:
         n_sock = int(sockets)
         if not 1 <= n_sock <= MAX_SOCKETS:
             raise ValueError("sockets must be between 1 and %d" % MAX_SOCKETS)
     used = {}
-    for n in range(1, n_sock + 1):
-        cu = _str(vs.GetRField(dh, DISTRIBUTOR, "OutputUUID%d" % n)).strip()
-        if cu and not _is_nil(vs.GetObjectByUuid(cu)):   # stale entries count as free (live 2026-11-28)
-            used[n] = cu
+    if is_plugin:
+        for n in range(1, n_sock + 1):
+            cu = _str(vs.GetRField(dh, DISTRIBUTOR, "OutputUUID%d" % n)).strip()
+            if cu and not _is_nil(vs.GetObjectByUuid(cu)):   # stale entries count as free (live 2026-11-28)
+                used[n] = cu
+    jumpers = _cables_of_type(POWER_CABLE, [_distributor_site(dh)])
+    # Cables at the plug box that carry no OutputUUIDn (VW 2026 hand cables, symbol boxes):
+    # the socket is the "Output n" in the end lamp's Circuit Number, else unknown.
+    unknown = 0
+    for c in jumpers:
+        if c["start"] != box["uuid"] or c["uuid"] in used.values():
+            continue
+        n = _lamp_output(c["end"])
+        if n is not None and 1 <= n <= n_sock and n not in used:
+            used[n] = c["uuid"]
+        else:
+            unknown += 1
+    if unknown:
+        notes.append("%d Kabel an der Plugbox ohne bekannten Steckplatz" % unknown)
     axis, source, truss_z, position = _cable_routing(items, positions, notes)
     plan = power_plan(box, lamps, mode, assignments=assignments, sockets=n_sock, used=used,
                       axis=axis, truss_z=truss_z)
-    jumpers = _cables_of_type(POWER_CABLE)
     existing = set(frozenset((c["start"], c["end"])) for c in jumpers)
     by_start = {}
     for c in jumpers:
@@ -2556,7 +2669,7 @@ def _power_cable_plan(uuids, mode, assignments, sockets):
                           "x_m": round(plan["offsets"][u] * to_m, 4)})
     result = {"document": current_document(), "position": position, "axis_source": source,
               "distributor": {"uuid": box["uuid"], "label": box["label"], "sockets": n_sock,
-                              "used": used_rows},
+                              "used": used_rows, "kind": box["source"]},
               "lamps": lamp_rows, "mode": mode,
               "assignment": plan["assignment"], "cables": cables, **_connector_summary(jumpers),
               "unassigned": plan["unassigned"],
@@ -2613,6 +2726,7 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
     comma = "," in _str(vs.Num2Str(1, 1.5))
     box_uuid = result["distributor"]["uuid"]
     dh = by_uuid[box_uuid]
+    is_plugin = result["distributor"]["kind"] == "plugin"
     style = _power_style(connector=connector) if todo else ()
     prev_layer = _str(vs.GetLName(vs.ActLayer()))
     handles, created, box_before, lamp_before = [], [], {}, {}
@@ -2630,7 +2744,7 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
             created.append(cu)
             r["cable_uuid"] = cu
             n, lamp = r["socket"], lamp_items[r["end"]]
-            if r["start"] == box_uuid:
+            if is_plugin and r["start"] == box_uuid:
                 set_box("OutputUUID%d" % n, cu)
                 for suffix, value in (("Position", lamp["position"]), ("UniverseAddress", lamp["ua"]),
                                       ("UnitNumber", lamp["unit_number"]), ("Dimmer", lamp["dimmer"])):
@@ -2793,6 +2907,14 @@ def list_cables(position=None):
             "parts_total_m": round(_dim_to_doc(rec(h, "LengthPartsTotal")) * to_m, 4),
             "used_parts": rec(h, "UsedParts"), "part_ids": rec(h, "UsedPartsOrdered"),
             "start_connector": rec(h, "StartConector"), "end_connector": rec(h, "EndConnector")})
+        if not cables[-1]["start"].strip():
+            cables[-1]["point"] = tuple(vs.GetSymLoc3D(h)[:2])
+    # VW 2026 hand cables have no StartObjectUUID: attach them to the distributor they start on.
+    if any("point" in c for c in cables):
+        sites = [_distributor_site(h) for h in all_objects("(PON='%s')" % DISTRIBUTOR)]
+        sites += [_distributor_site(h) for h in all_objects("(T=15)")]
+        _resolve_cable_starts(cables, sites)
+    starts = set(c["start"] for c in cables)
     objects = {}
     for c in cables:
         for u in (c["start"], c["end"]):
@@ -2805,6 +2927,9 @@ def list_cables(position=None):
             if plug == DISTRIBUTOR:
                 objects[u] = {"kind": "distributor", "position": "",
                               "label": _str(vs.GetRField(h, DISTRIBUTOR, "Name")) or "Splitter"}
+            elif not plug and vs.GetTypeN(h) == 15:
+                objects[u] = {"kind": "distributor" if u in starts else "other", "position": "",
+                              "label": _str(vs.GetSymName(h)) or "Splitter"}
             elif plug == LD:
                 symbol = _str(vs.GetRField(h, LD, "Symbol Name"))
                 label = (_str(vs.GetRField(h, LD, "Unit Number")) or _str(vs.GetRField(h, LD, "Channel"))
@@ -2820,6 +2945,13 @@ def list_cables(position=None):
             if cu:
                 table[cu] = n
         outputs[h_uuid(h)] = table
+    for c in cables:      # distributors without OutputUUIDn (hand cables, symbols): Circuit Number
+        if objects.get(c["start"], {}).get("kind") == "distributor":
+            table = outputs.setdefault(c["start"], {})
+            if c["uuid"] not in table:
+                n = _lamp_output(c["end"])
+                if n is not None and n not in table.values():
+                    table[c["uuid"]] = n
     result = cable_overview(cables, objects, outputs)
     if position is not None:
         keep = []

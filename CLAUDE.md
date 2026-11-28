@@ -82,6 +82,14 @@ before changing anything that touches Vectorworks.
   check pending): all `CableObject`s grouped into strands (splitter output, then
   cable by cable via end -> start), stock-cable pick list `parts`, `without_part`;
   read-only, no new `vs.*` calls.
+  **Vectorworks 2026 differences** (live read 2026-11-28, code offline, live check
+  pending): the splitter is a plain symbol (type 15), the plug box a `DistributorObject`
+  or a plain symbol; a hand-drawn cable has an EMPTY `StartObjectUUID` and starts on the
+  distributor. vwlib `_cable_objects` treats a selected symbol as distributor (source
+  "symbol"), `_resolve_cable_starts` attaches empty-start cables by start point (0.05 m /
+  bbox), the socket comes from the lamp's "Output n" Circuit Number, symbols get no
+  `OutputUUIDn`/`FixtureAt_n_*` writes. TRUE1 is "NAC3FX-W and NAC3MX-W" in 2026. See
+  vs-notes "Cables in Vectorworks 2026".
 - `vwlib.power_plan` (pure) / `plan_power_cables` / `insert_power_cables` +
   `vw_insert_power_cables` (live 2026-11-28 on VW 2027 German: mode left on 5 lamps, manual with a daisy chain, stock cables picked, plug box and Circuit Number written, both reverted):
   power cables from the SELECTED plug box (one `DistributorObject`) to lamps.

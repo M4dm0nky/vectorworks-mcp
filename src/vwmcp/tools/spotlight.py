@@ -267,12 +267,12 @@ def vw_insert_power_cables(
         "get no cable. With dry_run an empty list just reads the selection."))] = None,
     sockets: Annotated[int | None, Field(description=(
         "Number of sockets of the plug box, 1..16. Omit to read it from the plug box name "
-        "(\"6-way\"), else 16."))] = None,
+        "(\"6-way\", \"6x\"), else 16."))] = None,
     connector: Annotated[str | None, Field(description=(
         "Connector type written to both ends of every cable. Omit to take it from the "
         "document's existing power cables (the most used one), else \"CEE 7/7\" (Schuko). "
         "Must match the connector name in the document's cable stock exactly (e.g. \"CEE 7/7\" "
-        "for Schuko, \"powerCON TRUE1\" if the stock spells it so), or Spotlight cannot pick a "
+        "for Schuko, \"NAC3FX-W and NAC3MX-W\" for powerCON TRUE1 in 2026), or Spotlight cannot pick a "
         "stock cable. The plan lists the document's connectors."))] = None,
     dry_run: Annotated[bool, Field(description=(
         "True only returns the plan (sockets, lamps left to right, assignment, cables, lengths) "

@@ -170,7 +170,7 @@ def test_plan_shape(fake_vs):
     out = m.plan_power_cables(mode="center")
     assert out["document"] == "Plot.vwx" and out["position"] == "LX 1" and out["mode"] == "center"
     assert out["distributor"] == {"uuid": "uuid-%d" % h["box"], "label": "HAN-16 6-way Plugbox",
-                                  "sockets": 6, "used": []}
+                                  "sockets": 6, "used": [], "kind": "plugin"}
     assert [l["label"] for l in out["lamps"]] == ["1", "2", "3", "4", "5", "6"]
     assert set(out["lamps"][0]) == {"uuid", "label", "unit_number", "inst_type", "x_m", "circuit"}
     assert out["lamps"][0]["x_m"] == pytest.approx(-0.774, abs=1e-3) and out["lamps"][1]["x_m"] > 0

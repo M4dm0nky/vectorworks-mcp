@@ -5,6 +5,16 @@ Dates are the day the batch was verified inside Vectorworks.
 
 ## Unreleased
 
+Cables in Vectorworks 2026
+
+- Splitters and plug boxes that are plain symbols work as distributors (the only non-lamp
+  symbol selected, or the one with device type "Distributor").
+- Hand-drawn cables without `StartObjectUUID` are matched to their distributor by start point
+  (0.05 m or inside its bounding box): occupied sockets (from the lamp's "Output n"), unknown
+  sockets reported in `notes`, existing data pairs, `vw_list_cables` strands. Symbols get no
+  `OutputUUIDn` writes.
+- Socket count also reads "6x" / "12 x"; `distributor.kind` ("plugin" or "symbol") in the power plan.
+
 Windows
 
 - Automatic trigger: with a shortcut assigned to "MCP Run Job" in the workspace and

@@ -1128,3 +1128,35 @@ document, `without_part` with an empty stock, a multi-part `UsedParts` string.
   document's cable stock or Spotlight picks no stock cable. Vectorworks 2027's
   stock seems to lack powerCON TRUE1, 2026 has it; the exact connector name 2026
   uses for TRUE1 is still to be read live from a hand-drawn cable in VW 2026.
+
+## Cables in Vectorworks 2026 (2026-11-28)
+
+Read live in 31.7 German (test26.vwx); code built offline from it (fake-document tests in
+`tests/test_cables_2026.py`, live check pending).
+
+- `vs.GetName(vs.GetParametricRecord(h))` exists. `DistributorObject` exists in 2026 too
+  (the plug box "HAN-16 6-way Plugbox", empty `OutputUUID1..8`). The DMX splitter is a plain
+  symbol (`GetTypeN` 15) "5-Pin DMX Splitter 4 Way" with records "Distro" and
+  `EntEquipUniversal` (field "Device Type" = "Distributor"). An earlier test plot had the plug box
+  as a plain symbol "6x PCT 1" (class "TSE_Licht-Plugbox-Box", `NumRecords` 0).
+- A hand-drawn power cable: `CableObject`, `CableType` "JumperCable", `StartConector` /
+  `EndConnector` "NAC3FX-W and NAC3MX-W" (this IS powerCON TRUE1), `StartObjectUUID` EMPTY
+  (2026 does not link a cable to its distributor; the cable starts on the distributor's insertion
+  point), `EndObjectUUID` = the lamp, `UsedParts` "TRUE1 Jumper 3m : 1; " (trailing "; "), style
+  fields identical to the 2027 jumper constants.
+- A scripted cable (same recipe as in 2027, `StartObjectUUID` = the distributor's UUID,
+  `RebuildCableParts` "True") works: Spotlight picked "TRUE1 Jumper 2m : 1; " for 1.42 m.
+  Writing a symbol's UUID into `StartObjectUUID` is harmless.
+- The lamps' `Circuit Number` stays empty for a hand-drawn cable. The plug box has no `OutputUUIDn`
+  for it either.
+- `CableObject` and `Lighting Device` field names are the same as in 2027.
+
+Consequences in vwlib: a distributor is a `DistributorObject` (source "plugin") or a type-15 symbol
+(source "symbol", label = `GetSymName`; with several symbols the one with Device Type
+"Distributor" wins). A cable with an empty `StartObjectUUID` belongs to the distributor whose
+insertion point is within 0.05 m of the cable's first vertex (`GetSymLoc3D`) or whose `GetBBox`
+contains it (nearest wins; XY only). This feeds occupancy, existing-pair detection and the
+overview, for both kinds. Socket of such a cable = "Output n" in the end lamp's Circuit Number,
+else unknown ("n Kabel an der Plugbox ohne bekannten Steckplatz" in `notes`, no socket blocked).
+Symbols get no `OutputUUIDn` / `FixtureAt_n_*` writes and no journal op; lamps still get
+"Output n". Socket count also reads "6x" / "12 x".
