@@ -64,6 +64,15 @@ unit number (unit numbers repeat per position), channel, or uuid. Addresses go
 through `UniverseAddress` ("2/101"). All-or-nothing; the result shows before,
 after and anything Spotlight overrode.
 
+### Measure lamp positions from a zero point
+Markers are Lighting Devices on the same Position whose Symbol Name is
+`Nullpunkt` (zero, at most one) or `Messpunkt` (any number, numbered by
+distance from the zero). `vw_measure_position(position, write=False)` previews
+the distances in metres; then `vw_measure_position(position, reference=
+"Nullpunkt" or "Messpunkt 1", field="User Field 6", document=...)` writes them
+(one `vw_revert_last` step). Distances are signed; `references` in the result
+lists what the position offers.
+
 ### Channel hookup from a spreadsheet
 1. Ask for a `.csv`/`.tsv` export of the sheet (first row = headers).
 2. `vw_import_hookup(path, key="channel")` (dry run): show the user the

@@ -1911,6 +1911,114 @@ def dimension_position(position, mode, side="left", offset=0.5, stack=0.6, class
             "notes": ["axis from " + source]}
 
 
+# ---- measuring from a zero point ----------------------------------------------------
+# Markers are Lighting Devices on the same position, recognised by their
+# "Symbol Name" field (read live 2026-11-28, VW 2027 German).
+ZERO_SYMBOL = "Nullpunkt"
+MARKER_SYMBOL = "Messpunkt"
+
+
+def measure_plan(axis_a, axis_b, items, reference="Nullpunkt"):
+    """Signed distances of lamps and markers along one truss axis. Pure.
+    items: [{uuid, x, y, kind, ...}] with kind "lamp" | "zero" | "marker"; extra
+    keys are passed through into the rows. The positive direction points from
+    the zero towards the majority of the other items (a tie, or no zero:
+    left to right, the end with the smaller x, then y, is the start). Markers
+    are numbered "Messpunkt 1", "Messpunkt 2", ... by increasing coordinate in
+    the positive direction. `reference` names the item distances are measured
+    from: "Nullpunkt" or a marker label.
+    Returns {"references": [...], "reference": ..., "rows": [...]}, rows sorted
+    by distance, each with label and distance (input units, signed)."""
+    import math
+    a, b = [float(axis_a[0]), float(axis_a[1])], [float(axis_b[0]), float(axis_b[1])]
+    if (a[0], a[1]) > (b[0], b[1]):
+        a, b = b, a
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if length < 1e-9:
+        raise ValueError("truss axis has no length")
+    u = (dx / length, dy / length)
+    if not any(i["kind"] == "lamp" for i in items):
+        raise ValueError("no lamps among the devices to measure")
+    zeros = [i for i in items if i["kind"] == "zero"]
+    if len(zeros) > 1:
+        raise ValueError("more than one %s on this position (%d found); keep exactly one"
+                         % (ZERO_SYMBOL, len(zeros)))
+
+    def coord(i):
+        return (i["x"] - a[0]) * u[0] + (i["y"] - a[1]) * u[1]
+
+    sign = 1.0
+    if zeros:
+        z = coord(zeros[0])
+        rel = [coord(i) - z for i in items if i["kind"] != "zero"]
+        ahead = sum(1 for r in rel if r > 1e-9)
+        behind = sum(1 for r in rel if r < -1e-9)
+        if behind > ahead:
+            sign = -1.0
+    rows = []
+    for i in items:
+        row = dict(i)
+        row["_s"] = sign * coord(i)
+        rows.append(row)
+    markers = sorted((r for r in rows if r["kind"] == "marker"), key=lambda r: r["_s"])
+    for n, r in enumerate(markers, 1):
+        r["label"] = "%s %d" % (MARKER_SYMBOL, n)
+    for r in rows:
+        if r["kind"] == "zero":
+            r["label"] = ZERO_SYMBOL
+        elif r["kind"] == "lamp":
+            r["label"] = r.get("label", "")
+    references = ([ZERO_SYMBOL] if zeros else []) + [r["label"] for r in markers]
+    if reference not in references:
+        raise ValueError("reference %r not found on this position; available: %s"
+                         % (reference, ", ".join(references) or "none"))
+    ref_s = next(r["_s"] for r in rows if r["label"] == reference and r["kind"] != "lamp")
+    for r in rows:
+        r["distance"] = r.pop("_s") - ref_s
+    rows.sort(key=lambda r: r["distance"])
+    return {"references": references, "reference": reference, "rows": rows}
+
+
+def _doc_to_m():
+    """Metres per document unit (GetUnits()[3] is units per inch)."""
+    return 0.0254 / float(vs.GetUnits()[3])
+
+
+def measure_position(position, reference="Nullpunkt"):
+    """Read-only: the signed distance in metres of every Lighting Device on
+    `position` along the truss axis from `reference` ("Nullpunkt" or a
+    "Messpunkt N"); markers are the devices whose Symbol Name is "Nullpunkt"
+    or "Messpunkt". Axis as in dimension_position. Writes nothing."""
+    axis = _position_axis(position)
+    if axis is None:
+        raise LookupError("no truss run or position object named %r in the document" % position)
+    a, b, source = axis
+    items = []
+    for h in lighting_devices():
+        if _str(vs.GetRField(h, LD, "Position")) != position:
+            continue
+        symbol = _str(vs.GetRField(h, LD, "Symbol Name"))
+        kind = "zero" if symbol == ZERO_SYMBOL else "marker" if symbol == MARKER_SYMBOL else "lamp"
+        x, y, _z = vs.GetSymLoc3D(h)
+        unit = _str(vs.GetRField(h, LD, "Unit Number"))
+        items.append({"uuid": h_uuid(h), "x": x, "y": y, "kind": kind,
+                      "label": unit or _str(vs.GetRField(h, LD, "Channel")),
+                      "unit_number": unit, "inst_type": _str(vs.GetRField(h, LD, "Inst Type")),
+                      "symbol": symbol})
+    if not items:
+        raise LookupError("no lighting devices with Position %r" % position)
+    plan = measure_plan(a, b, items, reference=reference)
+    to_m = _doc_to_m()
+    rows = [{"uuid": r["uuid"], "kind": r["kind"], "label": r["label"],
+             "unit_number": r["unit_number"], "inst_type": r["inst_type"],
+             "distance": r["distance"] * to_m} for r in plan["rows"]]
+    return {"document": current_document(), "position": position,
+            "reference": plan["reference"], "references": plan["references"],
+            "axis_source": source, "decimal_comma": "," in _str(vs.Num2Str(1, 1.5)),
+            "rows": rows}
+
+
 # ---- lighting devices -------------------------------------------------------------
 # A Lighting Device is made the way Spotlight's insertion tool does it (live
 # 2026-11-17): place the fixture symbol, select it, run the "Convert to

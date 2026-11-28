@@ -15,6 +15,14 @@ Dimensions
   12 pt dimension text at 1:100. `class_name` defaults to the active class. Created
   handles are verified, zero-length dimensions are skipped.
 - German decimal-comma dimension fields (truss lengths, pipe `TotalLength`) now parse.
+- New tool `vw_measure_position`: the signed distance in metres of every lamp on
+  one position from a zero point, written into a Lighting Device field (default
+  `User Field 6`; no drawn dimensions). Markers are Lighting Devices on the same
+  Position with Symbol Name `Nullpunkt` (zero, at most one) or `Messpunkt`
+  (numbered by distance from the zero). `reference` picks the zero or a
+  measuring point, `write=False` previews. One revertible step; decimal comma
+  follows the document. Patch fields (Channel, UniverseAddress ...) are refused.
+  Built offline, live check pending.
 
 Windows: MCP Listen
 

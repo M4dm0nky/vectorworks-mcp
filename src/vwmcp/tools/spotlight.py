@@ -14,6 +14,7 @@ from pydantic import Field
 
 from vwmcp import app, hookup, lightwright, mvr
 from vwmcp.app import READ, WRITE, mcp, vw
+from vwmcp.measure import FORBIDDEN_FIELDS, format_distance
 
 # Shared description of the `document` guard parameter of the write tools.
 DOC = ("Name of the document this call is meant for (as vw_list_documents shows it, with or "
@@ -129,19 +130,80 @@ def vw_set_lighting_device_fields(
     the user picks the GDTF in the Object Info palette.
     """
     app.require_document(document)
+    return _apply_device_updates(updates, "vw_set_lighting_device_fields")
+
+
+def _apply_device_updates(updates: list[dict[str, Any]], tool_name: str) -> list[dict]:
+    """Write Lighting Device fields, journal the old values under `tool_name`
+    (one revert step) and re-read them; the caller has checked the document."""
     for u in updates:
         if not isinstance(u.get("fields"), dict) or not u["fields"]:
             raise ToolError(f"each update needs a non-empty 'fields' object: {u!r}")
     out = vw("set_lighting_device_fields", updates=updates)
     before = out["devices"]
     app.get_journal().record(
-        out["document"], "vw_set_lighting_device_fields",
+        out["document"], tool_name,
         [{"op": "fields", "uuid": b["uuid"], "record": "Lighting Device", "before": b["before"]}
          for b in before],
     )
     fields = sorted({k for u in updates for k in u["fields"]})
     actual = vw("read_devices", uuids=[b["uuid"] for b in before], fields=fields)
     return verify_updates(updates, before, actual)
+
+
+@mcp.tool(annotations=WRITE)
+def vw_measure_position(
+    position: Annotated[str, Field(description=(
+        "Position name exactly as the devices' Position field and vw_list_positions spell it, "
+        "for example \"LX 1\". Lamps and the marker devices all carry this Position."))],
+    reference: Annotated[str, Field(description=(
+        "What distances are measured from: \"Nullpunkt\" (default, the zero marker) or "
+        "\"Messpunkt 1\", \"Messpunkt 2\", ... (numbered by distance from the zero). A name the "
+        "position does not have is refused and the available ones are listed."))] = "Nullpunkt",
+    field: Annotated[str, Field(description=(
+        "Lighting Device text field that receives the distance, default \"User Field 6\". "
+        "Position, Symbol Name, UniverseAddress, Universe, DMX Address, Channel and Unit Number "
+        "are refused because they hold patch data."))] = "User Field 6",
+    decimals: Annotated[int, Field(ge=0, le=4, description=(
+        "Decimal places of the written value, 0 to 4. Default 2."))] = 2,
+    write: Annotated[bool, Field(description=(
+        "True (default) writes the values into `field` of every device and needs `document`; "
+        "False only returns the measured rows."))] = True,
+    document: Annotated[str | None, Field(description=DOC)] = None,
+) -> dict:
+    """Measure how far every lamp on one lighting position sits from a zero point along
+    the truss axis, and write the distance in metres into a device field.
+
+    Markers are Lighting Devices on the same Position whose Symbol Name is exactly
+    "Nullpunkt" (the zero point, at most one) or "Messpunkt" (measuring points, any
+    number). The positive direction runs from the zero towards the other devices;
+    without a zero it runs left to right. Distances are signed (negative on the
+    other side of the reference), shown with a decimal comma when the document uses
+    one, no unit, and written to markers too. With write=False nothing changes.
+    Written values are verified by reading them back and undone with vw_revert_last.
+    Returns {document, position, reference, references, field, written, axis_source,
+    count, rows: [{uuid, kind (lamp|zero|marker), label, unit_number, inst_type,
+    distance (metres), value, not_applied?}]}.
+    """
+    if field.strip() in FORBIDDEN_FIELDS or not field.strip():
+        raise ToolError(f"field {field!r} holds patch or identity data and cannot receive a "
+                        "distance; use a user field such as 'User Field 6'")
+    if write:
+        app.require_document(document)
+    data = vw("measure_position", position=position, reference=reference)
+    rows = [{**r, "distance": round(r["distance"], decimals),
+             "value": format_distance(r["distance"], decimals, data["decimal_comma"])}
+            for r in data["rows"]]
+    if write:
+        results = _apply_device_updates(
+            [{"uuid": r["uuid"], "fields": {field: r["value"]}} for r in rows],
+            "vw_measure_position")
+        for r, res in zip(rows, results):
+            if "not_applied" in res:
+                r["not_applied"] = res["not_applied"]
+    return {"document": data["document"], "position": data["position"],
+            "reference": data["reference"], "references": data["references"], "field": field,
+            "written": write, "axis_source": data["axis_source"], "count": len(rows), "rows": rows}
 
 
 @mcp.tool(annotations=READ)

@@ -970,3 +970,16 @@ reverted; both censuses ended at their baselines.
 - `LinearDim` makes the object in the active layer and class; `LNewObj` returns
   it. `dimension_position` activates the lamps' layer and the dimension class
   for the calls and restores both in `finally`.
+
+## Measuring from a zero point (2026-11-28)
+
+- Markers are ordinary Lighting Devices (read live on VW 2027 German): the Lighting
+  Device field `Symbol Name` is exactly `Nullpunkt` or `Messpunkt`, `Position` is the
+  same as the lamps'. `vw_measure_position` (built offline, live check pending)
+  projects every device's `GetSymLoc3D` on the position's axis (same axis as
+  `dimension_position`) and writes the distance into a text field.
+- Units: `GetUnits()[3]` is document units per inch, so metres = units * 0.0254 / that.
+- Decimal comma: `vs.Num2Str(1, 1.5)` (`decPlace:INTEGER, v:REAL`, from `vs_types.json`)
+  contains "," in a German document; the server writes the value the same way.
+- Live check to run: preview on LX 1 against the numbers read from the plan, then a
+  write to User Field 6, a re-read and `vw_revert_last`.
