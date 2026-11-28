@@ -1188,6 +1188,23 @@ else unknown ("n Kabel an der Plugbox ohne bekannten Steckplatz" in `notes`, no 
 Symbols get no `OutputUUIDn` / `FixtureAt_n_*` writes and no journal op; lamps still get
 "Output n". Socket count also reads "6x" / "12 x".
 
+### DMX stock cables need the connector "XLR5" in VW 2026 (2026-11-28, live, test26.vwx)
+
+- The cable stock is a symbol folder "Kabelteile" (German UI) of symbol definitions with record
+  `CablePart` (`Name`, `ShortName`, `Length` in mm, `ConnectorStart`, `ConnectorEnd`, `Use`, ...).
+  The 2026 DMX parts "5 Pin DMX 0,5m".."40m" have `ConnectorStart` / `ConnectorEnd` = "XLR5";
+  the TRUE1 parts "NAC3FX-W and NAC3MX-W".
+- Six hand-drawn DMX cables from a NYX splitter (a `DistributorObject`) got "XLR5M" at both ends
+  from the cable tool and NO stock part. Setting both connectors to "XLR5", `RebuildCableParts`
+  "True" and `ResetObject` picked the parts at once (0,94 m + 0,3 m -> "5 Pin DMX 1,5m : 1",
+  9,60 m -> 10 m, ...). So Spotlight matches the cable's connector names to the part's exactly.
+- The splitter's output component connector does not decide it: Vectorworks' own
+  "5-Pin DMX Splitter 4 Way" and the NYX splitters both say "XLR-5 DMX" there, and the hand cable
+  still carried "XLR5M".
+- Consequence: `vw_insert_data_cables` defaults to "XLR5M", which gets no part in a 2026 document
+  like this one. It should take the connector from the document's DMX stock (`CablePart` records),
+  as the power tool takes its connector from existing jumpers. Not changed yet.
+
 ### Live run on VW 2026 with the output fix-up (2026-11-28)
 
 - test26.vwx, plug box switched to "HAN-16 6-way Plugbox TRUE1" from the user
