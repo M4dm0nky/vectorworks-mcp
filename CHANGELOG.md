@@ -36,7 +36,7 @@ Dimensions
 
 Cables
 
-- New tool `vw_insert_data_cables` (built offline 2026-11-28, live check pending):
+- New tool `vw_insert_data_cables` (live 2026-11-28 on VW 2027 German: two strands from one splitter, stock cable picked by Spotlight via RebuildCableParts, OutputUUIDn written, revert verified):
   draws DMX data cables (Spotlight `CableObject`) between the selected splitter
   (`DistributorObject`) and lamps, or lamps only. The chain starts at the splitter,
   goes to the nearest lamp end, then lamp to lamp along the truss; without a

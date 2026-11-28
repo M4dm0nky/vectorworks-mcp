@@ -62,7 +62,7 @@ before changing anything that touches Vectorworks.
   "Soft Goods" exists once that plug-in was used, and classes cannot share
   a record's name).
 - `vwlib.cable_plan` / `plan_data_cables` / `insert_data_cables` +
-  `vw_insert_data_cables` (tool built offline 2026-11-28, live check pending):
+  `vw_insert_data_cables` (live 2026-11-28 on VW 2027 German: two strands from one splitter, stock cable picked by Spotlight via RebuildCableParts, OutputUUIDn written, revert verified):
   DMX cables between the SELECTED splitter and lamps. Live findings 2026-11-28
   (VW 2027 German): a cable is the plug-in object `CableObject` (CableType
   "DataCable", `StartConector` (sic), `EndConnector`, `StartObjectUUID` /

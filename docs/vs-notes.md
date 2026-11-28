@@ -1026,3 +1026,20 @@ truss axis; cables go A, foot of A on the truss, foot of B, B. The truss height 
 the truss piece or position object (`_extent3d`), else the highest selected object plus 0.25 m.
 Live check to run: dry run on a splitter and three lamps, draw, compare Length and the splitter
 output with a hand-drawn cable, `vw_revert_last`.
+
+### Cable parts and the live run (2026-11-28)
+
+- Spotlight picks the stock cable itself once the document has a cable stock
+  (5 Pin DMX 1,5 / 2 / 3 / 5 m in the test document) and the cable is reset with
+  `RebuildCableParts` = "True": `UsedParts` ("5 Pin DMX 3m : 1"),
+  `UsedPartsOrdered`, `LengthPartsTotal` fill from `Length` + `Spare` (0,3 m):
+  1,62 m -> 2 m, 1,84 m -> 3 m, 3,70 m -> 5 m. Without the switch a scripted
+  cable keeps empty parts; with an empty stock even a hand-drawn cable has none.
+  The switch reads "Falsch" again after the reset. Setting it in the creating
+  job is enough (no follow-up job needed).
+- `vw_insert_data_cables` live on test.vwx: splitter + lamps 1-3 (the existing
+  hand-drawn splitter cable was skipped as `exists`), then splitter + lamps 4-6
+  (`OutputUUID2` written); `vw_revert_last` deleted the three cables and
+  cleared `OutputUUID2`. Run through the Windows hotkey trigger, so the cables
+  appeared at once. Not checked: whether the splitter's `FixtureAt_n_*` fields
+  fill for scripted cables, a selection spanning layers.

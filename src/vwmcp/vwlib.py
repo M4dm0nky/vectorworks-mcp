@@ -2264,7 +2264,11 @@ def insert_data_cables(uuids=None, connector="XLR5M"):
             for field, value in (("CableType", "DataCable"), ("StartConector", connector),
                                  ("EndConnector", connector), ("StartObjectUUID", r["start"]),
                                  ("EndObjectUUID", r["end"]),
-                                 ("Length", _cable_length_text(p["length"], comma))):
+                                 ("Length", _cable_length_text(p["length"], comma)),
+                                 # Live 2026-11-28: with this switch the reset lets Spotlight
+                                 # pick the stock cable (Length + Spare -> UsedParts,
+                                 # LengthPartsTotal); without it the parts stay empty.
+                                 ("RebuildCableParts", "True")):
                 vs.SetRField(h, CABLE, field, value)
             vs.ResetObject(h)
             cu = h_uuid(h)
