@@ -418,3 +418,87 @@ def test_manual_without_assignments_is_refused_before_any_job_but_a_dry_run_read
     assert out["written"] is False and out["cables"] == [] and out["assignment"] == []
     assert len(out["lamps"]) == 6 and len(out["unassigned"]) == 6 and out["total_length_m"] == 0
     assert tool.calls[-1][1]["assignments"] == [] and not tool.d.cables()
+
+
+# ---- connector from the document -----------------------------------------------------------
+
+def jumper(d, h, connector, **extra):
+    return d.add(86, "CableObject", {"CableType": "JumperCable", "StartConector": connector,
+                                     "StartObjectUUID": "x", "EndObjectUUID": "y", **extra},
+                 (0, 0, 0), "Lampen")
+
+
+def test_plan_lists_the_connectors_of_the_documents_power_cables_most_used_first(fake_vs):
+    d, h, m = pdoc(fake_vs)
+    for c in ("powerCON TRUE1", "CEE 7/7", "powerCON TRUE1", "", "powerCON TRUE1"):
+        jumper(d, h, c)
+    d.add(86, "CableObject", {"CableType": "DataCable", "StartConector": "XLR5M"}, (0, 0, 0), "Lampen")
+    out = m.plan_power_cables(sel(h, "box", "l1"))
+    assert out["connectors"] == [{"name": "powerCON TRUE1", "count": 3}, {"name": "CEE 7/7", "count": 1}]
+    assert out["connector_default"] == "powerCON TRUE1"
+
+
+def test_plan_without_power_cables_has_no_connector_default(fake_vs):
+    d, h, m = pdoc(fake_vs)
+    out = m.plan_power_cables(sel(h, "box", "l1"))
+    assert out["connectors"] == [] and out["connector_default"] is None
+
+
+def test_data_plan_lists_the_data_cable_connectors_with_the_same_keys(fake_vs):
+    d, h, m = pdoc(fake_vs)
+    for c in ("XLR5M", "XLR3M", "XLR5M"):
+        d.add(86, "CableObject", {"CableType": "DataCable", "StartConector": c}, (0, 0, 0), "Lampen")
+    jumper(d, h, "CEE 7/7")
+    out = m.plan_data_cables(sel(h, "l1", "l2"))
+    assert out["connectors"] == [{"name": "XLR5M", "count": 2}, {"name": "XLR3M", "count": 1}]
+    assert out["connector_default"] == "XLR5M"
+
+
+def test_insert_without_connector_takes_the_most_used_one_of_the_document(fake_vs):
+    d, h, m = pdoc(fake_vs)
+    for c in ("powerCON TRUE1", "powerCON TRUE1", "CEE 7/7"):
+        jumper(d, h, c)
+    out = m.insert_power_cables(sel(h, "box", "l1"))
+    f = d.objects[d.cables()[-1]]["fields"]
+    assert f["StartConector"] == "powerCON TRUE1" and f["EndConnector"] == "powerCON TRUE1"
+    assert out["connector"] == "powerCON TRUE1"
+
+
+def test_insert_without_connector_and_without_power_cables_uses_schuko(fake_vs):
+    d, h, m = pdoc(fake_vs)
+    m.insert_power_cables(sel(h, "box", "l1"))
+    assert d.objects[d.cables()[-1]]["fields"]["StartConector"] == "CEE 7/7"
+
+
+def test_insert_with_explicit_connector_overrides_the_document_and_is_stripped(fake_vs):
+    d, h, m = pdoc(fake_vs)
+    jumper(d, h, "powerCON TRUE1")
+    m.insert_power_cables(sel(h, "box", "l1"), connector="  Custom 16A ")
+    assert d.objects[d.cables()[-1]]["fields"]["StartConector"] == "Custom 16A"
+
+
+def test_style_comes_from_a_jumper_with_the_same_connector_else_any_jumper(fake_vs):
+    d, h, m = pdoc(fake_vs)
+    jumper(d, h, "CEE 7/7", StartLabelsClass="Schuko-Start")
+    jumper(d, h, "powerCON TRUE1", StartLabelsClass="True1-Start")
+    m.insert_power_cables(sel(h, "box", "l1"), connector="powerCON TRUE1")
+    assert d.objects[d.cables()[-1]]["fields"]["StartLabelsClass"] == "True1-Start"
+    m.insert_power_cables(sel(h, "box", "l2"), connector="CEE 7/7")
+    assert d.objects[d.cables()[-1]]["fields"]["StartLabelsClass"] == "Schuko-Start"
+    m.insert_power_cables(sel(h, "box", "l3"), connector="Other")      # no match: first jumper of the document
+    assert d.objects[d.cables()[-1]]["fields"]["StartLabelsClass"] == "Schuko-Start"
+
+
+def test_tool_passes_a_missing_connector_through_as_none_so_the_document_decides(tool):
+    spotlight.vw_insert_power_cables(uuids=sel(tool.h, "box", "l1"), document="Plot.vwx")
+    fn, kw = [c for c in tool.calls if c[0] == "insert_power_cables"][0]
+    assert kw["connector"] is None
+    spotlight.vw_insert_power_cables(uuids=sel(tool.h, "box", "l2"), connector="powerCON TRUE1",
+                                     document="Plot.vwx")
+    assert [c for c in tool.calls if c[0] == "insert_power_cables"][1][1]["connector"] == "powerCON TRUE1"
+
+
+def test_tool_refuses_an_empty_connector_before_any_job(tool):
+    with pytest.raises(ToolError, match="connector"):
+        spotlight.vw_insert_power_cables(uuids=sel(tool.h, "box", "l1"), connector="  ", document="Plot.vwx")
+    assert tool.calls == []

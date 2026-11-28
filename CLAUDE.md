@@ -107,7 +107,9 @@ before changing anything that touches Vectorworks.
   manual (several lamps on a socket are daisy-chained, nearest to the box first).
   Shares helpers with the data tool (`_cable_objects`, `_cable_routing`,
   `_draw_cable`, `_cable_route`). Notes: vs-notes "Power cables from a plug box
-  (2026-11-28)".
+  (2026-11-28)". The connector (Schuko, powerCON TRUE1, ...) is any string taken
+  from the document: plans list `connectors` / `connector_default` from existing
+  cables, `connector=None` uses the most used one, else "CEE 7/7".
 - `src/vwmcp/measure.py` + `vwlib.measure_plan` / `measure_position`
   (2026-11-28): `vw_measure_position` writes each device's signed distance (metres)
   from a zero point into a Lighting Device field (default User Field 6) through

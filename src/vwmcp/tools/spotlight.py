@@ -268,9 +268,12 @@ def vw_insert_power_cables(
     sockets: Annotated[int | None, Field(description=(
         "Number of sockets of the plug box, 1..16. Omit to read it from the plug box name "
         "(\"6-way\"), else 16."))] = None,
-    connector: Annotated[str, Field(description=(
-        "Connector type written to both ends of every cable, default \"CEE 7/7\" (Schuko); "
-        "e.g. \"powerCON TRUE1\"."))] = "CEE 7/7",
+    connector: Annotated[str | None, Field(description=(
+        "Connector type written to both ends of every cable. Omit to take it from the "
+        "document's existing power cables (the most used one), else \"CEE 7/7\" (Schuko). "
+        "Must match the connector name in the document's cable stock exactly (e.g. \"CEE 7/7\" "
+        "for Schuko, \"powerCON TRUE1\" if the stock spells it so), or Spotlight cannot pick a "
+        "stock cable. The plan lists the document's connectors."))] = None,
     dry_run: Annotated[bool, Field(description=(
         "True only returns the plan (sockets, lamps left to right, assignment, cables, lengths) "
         "and changes nothing; False (default) draws the cables and needs `document`."))] = False,
@@ -293,7 +296,8 @@ def vw_insert_power_cables(
     vw_revert_last (restores lamps and plug box and deletes the cables). Returns
     {document, position, axis_source, distributor: {uuid, label, sockets, used: [{socket,
     cable_uuid, lamps}]}, lamps: [{uuid, label, unit_number, inst_type, x_m, circuit}] left to
-    right, mode, assignment: [{socket, lamps}], cables: [{socket, start, end, start_label,
+    right, mode, assignment: [{socket, lamps}], connectors: [{name, count}] and
+    connector_default (the document's power cables, most used first), cables: [{socket, start, end, start_label,
     end_label, length_m, exists, cable_uuid?}], unassigned, total_length_m, selection, notes,
     written, created?}.
     """
@@ -305,6 +309,10 @@ def vw_insert_power_cables(
     if dry_run:
         return {**vw("plan_power_cables", **args), "written": False}
     app.require_document(document)
+    if connector is not None:
+        connector = connector.strip()
+        if not connector:
+            raise ToolError("connector must not be empty (omit it to use the document's)")
     out = vw("insert_power_cables", connector=connector, **args)
     created = out["created"]
     if created:

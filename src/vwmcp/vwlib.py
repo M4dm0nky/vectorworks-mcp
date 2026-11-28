@@ -2235,13 +2235,26 @@ def _cable_routing(items, positions, notes):
 
 
 def _cables_of_type(cable_type):
-    """[{uuid, start, end}] of every CableObject of that CableType."""
+    """[{uuid, start, end, connector}] of every CableObject of that CableType."""
     out = []
     for h in all_objects("(PON='%s')" % CABLE):
         if _str(vs.GetRField(h, CABLE, "CableType")) == cable_type:
             out.append({"uuid": h_uuid(h), "start": _str(vs.GetRField(h, CABLE, "StartObjectUUID")),
-                        "end": _str(vs.GetRField(h, CABLE, "EndObjectUUID"))})
+                        "end": _str(vs.GetRField(h, CABLE, "EndObjectUUID")),
+                        "connector": _str(vs.GetRField(h, CABLE, "StartConector")).strip()})
     return out
+
+
+def _connector_summary(cables):
+    """({"connectors": [{name, count}] most used first, "connector_default": name or None})
+    from _cables_of_type rows (the start connector; the field is spelled StartConector)."""
+    counts = {}
+    for c in cables:
+        if c["connector"]:
+            counts[c["connector"]] = counts.get(c["connector"], 0) + 1
+    rows = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {"connectors": [{"name": n, "count": k} for n, k in rows],
+            "connector_default": rows[0][0] if rows else None}
 
 
 def _existing_cable_pairs(cable_type):
@@ -2285,7 +2298,8 @@ def _data_cable_plan(uuids):
     notes = []
     axis, source, truss_z, position = _cable_routing(items, positions, notes)
     plan = cable_plan(items, axis=axis, truss_z=truss_z)
-    existing = _existing_cable_pairs("DataCable")
+    data_cables = _cables_of_type("DataCable")
+    existing = set(frozenset((c["start"], c["end"])) for c in data_cables)
     label_of = dict((i["uuid"], i["label"]) for i in items)
     kind_of = dict((i["uuid"], i["kind"]) for i in items)
     to_m = _doc_to_m()
@@ -2299,7 +2313,7 @@ def _data_cable_plan(uuids):
     result = {"document": current_document(), "position": position, "axis_source": source,
               "selection": {"distributors": n_dist, "lamps": len(items) - n_dist, "ignored": ignored},
               "order": [{"uuid": u, "kind": kind_of[u], "label": label_of[u]} for u in plan["order"]],
-              "cables": cables,
+              "cables": cables, **_connector_summary(data_cables),
               "total_length_m": round(sum(c["length_m"] for c in cables), 4), "notes": notes}
     return result, plan, by_uuid
 
@@ -2544,7 +2558,8 @@ def _power_cable_plan(uuids, mode, assignments, sockets):
               "distributor": {"uuid": box["uuid"], "label": box["label"], "sockets": n_sock,
                               "used": used_rows},
               "lamps": lamp_rows, "mode": mode,
-              "assignment": plan["assignment"], "cables": cables, "unassigned": plan["unassigned"],
+              "assignment": plan["assignment"], "cables": cables, **_connector_summary(jumpers),
+              "unassigned": plan["unassigned"],
               "total_length_m": round(sum(c["length_m"] for c in cables if not c["exists"]), 4),
               "selection": {"distributors": 1, "lamps": len(lamps), "ignored": ignored},
               "notes": notes}
@@ -2558,17 +2573,25 @@ def plan_power_cables(uuids=None, mode="left", assignments=None, sockets=None):
     return _power_cable_plan(uuids, mode, assignments, sockets)[0]
 
 
-def _power_style(cable_type=POWER_CABLE):
+def _power_style(cable_type=POWER_CABLE, connector=None):
     """The eight look fields of a jumper cable: those of an existing cable of that
-    type in the document (so its cable preferences win), else the live constants."""
+    type in the document (so its cable preferences win; one with the same connector
+    first), else the live constants."""
+    found = None
     for h in all_objects("(PON='%s')" % CABLE):
         if _str(vs.GetRField(h, CABLE, "CableType")) == cable_type:
-            return tuple((f, _str(vs.GetRField(h, CABLE, f)) or d) for f, d in POWER_STYLE)
-    return POWER_STYLE
+            if found is None:
+                found = h
+            if connector is None or _str(vs.GetRField(h, CABLE, "StartConector")).strip() == connector:
+                found = h
+                break
+    if found is None:
+        return POWER_STYLE
+    return tuple((f, _str(vs.GetRField(found, CABLE, f)) or d) for f, d in POWER_STYLE)
 
 
 @_keep_selection
-def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None, connector="CEE 7/7"):
+def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None, connector=None):
     """Draw power cables (CableType JumperCable) from the selected plug box to the
     lamps (recipe live 2026-11-28 plus the jumper style fields). Pairs that already
     have a power cable are skipped. Per drawn socket: the plug box gets OutputUUIDn
@@ -2576,16 +2599,21 @@ def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None,
     each lamp gets Circuit Number "Output n". Cables go on the layer of the plug box.
     All-or-nothing; the selection is unchanged. Returns the plan plus created (cable
     uuids), distributor ({uuid, before: {field: old}} or None), lamps_written
-    ([{uuid, before: {"Circuit Number": old}}])."""
-    connector = _str(connector).strip()
-    if not connector:
-        raise ValueError("connector must not be empty")
+    ([{uuid, before: {"Circuit Number": old}}]), connector (used). connector None: the
+    document's most used power connector, else "CEE 7/7"."""
+    if connector is not None:
+        connector = _str(connector).strip()
+        if not connector:
+            raise ValueError("connector must not be empty")
     result, plan, by_uuid, lamp_items = _power_cable_plan(uuids, mode, assignments, sockets)
+    if connector is None:
+        connector = result["connector_default"] or "CEE 7/7"
+    result["connector"] = connector
     todo = [(r, p) for r, p in zip(result["cables"], plan["cables"]) if not r["exists"]]
     comma = "," in _str(vs.Num2Str(1, 1.5))
     box_uuid = result["distributor"]["uuid"]
     dh = by_uuid[box_uuid]
-    style = _power_style() if todo else ()
+    style = _power_style(connector=connector) if todo else ()
     prev_layer = _str(vs.GetLName(vs.ActLayer()))
     handles, created, box_before, lamp_before = [], [], {}, {}
 

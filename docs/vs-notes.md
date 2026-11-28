@@ -1117,3 +1117,14 @@ document, `without_part` with an empty stock, a multi-part `UsedParts` string.
   cables parsed. Not checked: `FixtureAt_n_Dimmer` / `_UnitNumber` with a lamp
   that has those values, a selection spanning layers.
 
+### Power connector comes from the document (2026-11-28, offline)
+
+- The connector of a power cable is not a fixed list: `vw_insert_power_cables`
+  writes any string to `StartConector` / `EndConnector`, and the plans list the
+  distinct `StartConector` values of the document's existing JumperCables
+  (`connectors`, most used first, `connector_default`). With no `connector` the
+  most used one is taken, else "CEE 7/7" (Schuko, as the stock cable
+  "Schuko (CEE 7/7) Cable 3m" shows). The name must equal the one in the
+  document's cable stock or Spotlight picks no stock cable. Vectorworks 2027's
+  stock seems to lack powerCON TRUE1, 2026 has it; the exact connector name 2026
+  uses for TRUE1 is still to be read live from a hand-drawn cable in VW 2026.

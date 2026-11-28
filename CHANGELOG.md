@@ -46,6 +46,12 @@ Cables
   the plug box's `OutputUUIDn` and `FixtureAt_n_*`, and each lamp's Circuit Number
   ("Output n"), none of which Vectorworks sets for scripted cables. One
   `vw_revert_last` step restores all of it. `dry_run=True` only plans.
+- Power connector from the document: `connector` of `vw_insert_power_cables` is now
+  optional (`None`: the document's most used power connector, else "CEE 7/7");
+  the plans (`plan_power_cables`, `plan_data_cables`, `dry_run`) list `connectors`
+  ([{name, count}], most used first) and `connector_default`. The look fields are
+  copied from an existing jumper with the same connector first. The name must match
+  the document's cable stock exactly.
 - New tool `vw_list_cables` (live 2026-11-28 on VW 2027 German: data and power strands, multi-part cables): read-only
   overview of all Spotlight cables grouped into strands (from a splitter output,
   lamp to lamp), with measured length, the stock cable Spotlight picked, a pick
