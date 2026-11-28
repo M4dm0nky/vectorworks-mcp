@@ -2159,7 +2159,8 @@ def _data_cable_plan(uuids):
             if symbol in (ZERO_SYMBOL, MARKER_SYMBOL):
                 ignored.append({"uuid": u, "type": symbol, "reason": "marker"})
                 continue
-            label = (_str(vs.GetRField(h, LD, "Unit Number")) or _str(vs.GetRField(h, LD, "Channel")))
+            label = (_str(vs.GetRField(h, LD, "Unit Number")) or _str(vs.GetRField(h, LD, "Channel"))
+                     or _str(vs.GetRField(h, LD, "Inst Type")))   # unnumbered plot: at least the type
             kind = "lamp"
             positions.add(_str(vs.GetRField(h, LD, "Position")))
         else:
