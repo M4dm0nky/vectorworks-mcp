@@ -36,7 +36,7 @@ Dimensions
 
 Cables
 
-- New tool `vw_insert_power_cables` (built offline 2026-11-28, live check pending):
+- New tool `vw_insert_power_cables` (live 2026-11-28 on VW 2027 German: mode left on 5 lamps, manual with a daisy chain, stock cables picked, plug box and Circuit Number written, both reverted):
   power cables (Spotlight jumper cables) from the selected plug box to lamps.
   Modes `left`, `right`, `center` (lamps left of the box nearest first, then right
   of it) and `manual` (`assignments`, several lamps on one socket are
@@ -46,7 +46,7 @@ Cables
   the plug box's `OutputUUIDn` and `FixtureAt_n_*`, and each lamp's Circuit Number
   ("Output n"), none of which Vectorworks sets for scripted cables. One
   `vw_revert_last` step restores all of it. `dry_run=True` only plans.
-- New tool `vw_list_cables` (built offline 2026-11-28, live check pending): read-only
+- New tool `vw_list_cables` (live 2026-11-28 on VW 2027 German: data and power strands, multi-part cables): read-only
   overview of all Spotlight cables grouped into strands (from a splitter output,
   lamp to lamp), with measured length, the stock cable Spotlight picked, a pick
   list of parts and `without_part`. Optional `position` filter.

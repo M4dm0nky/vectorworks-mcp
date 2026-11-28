@@ -1097,3 +1097,23 @@ outside numbers), `UsedPartsOrdered` ("5PDMX-3m"). A `DistributorObject` has
 Tool built offline (fake document, real data shapes), uses only `vs` calls
 `vwlib` already used. Live check pending: strands on the two-splitter test
 document, `without_part` with an empty stock, a multi-part `UsedParts` string.
+
+### Power cables and the overview, live run (2026-11-28)
+
+- `vw_insert_power_cables` on test.vwx (plug box "HAN-16 6-way Plugbox", socket 1
+  taken by a hand-drawn jumper): mode `left` with lamps 2-6 drew five jumpers on
+  sockets 2-6; style fields came from the existing jumper; Spotlight picked the
+  stock cables after `RebuildCableParts` ("Schuko (CEE 7/7) Cable 3m : 1",
+  a 5,70 m run became "Schuko (CEE 7/7) Cable 5m : 1; Schuko (CEE 7/7) Cable
+  3m : 1": several parts are separated by "; "); `OutputUUID2..6`,
+  `FixtureAt_n_Position` ("LX 1"), `FixtureAt_n_UniverseAddress` ("0/0") and the
+  lamps' `Circuit Number` ("Output 2".."Output 6") were written and read back.
+  `vw_revert_last` deleted the five cables and restored the six changed objects.
+- Mode `manual` with socket 2 = two lamps and socket 5 = one lamp: chain plug
+  box -> nearer lamp -> farther lamp, both lamps "Output 2"; reverted.
+- A hand-drawn cable does not pick up a cable stock that is added later;
+  setting `RebuildCableParts` on it and resetting does.
+- `vw_list_cables` showed data and power strands by output, with the multi-part
+  cables parsed. Not checked: `FixtureAt_n_Dimmer` / `_UnitNumber` with a lamp
+  that has those values, a selection spanning layers.
+

@@ -83,7 +83,7 @@ before changing anything that touches Vectorworks.
   cable by cable via end -> start), stock-cable pick list `parts`, `without_part`;
   read-only, no new `vs.*` calls.
 - `vwlib.power_plan` (pure) / `plan_power_cables` / `insert_power_cables` +
-  `vw_insert_power_cables` (tool built offline 2026-11-28, live check pending):
+  `vw_insert_power_cables` (live 2026-11-28 on VW 2027 German: mode left on 5 lamps, manual with a daisy chain, stock cables picked, plug box and Circuit Number written, both reverted):
   power cables from the SELECTED plug box (one `DistributorObject`) to lamps.
   Live findings 2026-11-28 (VW 2027 German): a hand-drawn power cable is a
   `CableObject` with `CableType` "JumperCable", `StartConector`/`EndConnector`
