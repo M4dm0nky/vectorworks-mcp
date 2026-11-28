@@ -437,7 +437,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "get_journal", lambda: journal)
     required = []
     monkeypatch.setattr(spotlight.app, "require_document", lambda d: required.append(d))
-    monkeypatch.setattr(spotlight, "cable_style_library", lambda: "LIB/Cable.vwx")
+    monkeypatch.setattr(spotlight, "cable_style_library", lambda: ["LIB/NYX.vwx", "LIB/Cable.vwx"])
     f.required, f.journal = required, journal
     return f
 
@@ -453,7 +453,7 @@ def test_write_journals_created_and_the_splitter_field_and_refreshes(fake):
     out = spotlight.vw_insert_data_cables(uuids=["s", "l1", "l2"], connector="XLR3M", document="Plot.vwx")
     assert fake.required == ["Plot.vwx"]
     assert fake.calls[0] == ("insert_data_cables", {"uuids": ["s", "l1", "l2"], "connector": "XLR3M",
-                                                    "style": None, "style_library": "LIB/Cable.vwx"})
+                                                    "style": None, "style_library": ["LIB/NYX.vwx", "LIB/Cable.vwx"]})
     assert out["written"] is True and out["created"] == ["c1", "c2"] and out["document"] == "Plot.vwx"
     assert fake.calls[-1] == ("refresh_objects", {"uuids": ["c1", "c2"]})
     r = generic.vw_revert_last()

@@ -1218,8 +1218,9 @@ Symbols get no `OutputUUIDn` / `FixtureAt_n_*` writes and no journal op; lamps s
   and `vw_insert_power_cables` read the document's cable styles (`vwlib._cable_styles`: symbol
   definitions with a sub type holding a CableObject, resource folders included), pick one with
   `pick_cable_style` (by `style=` name, else same CableType and connector, data cables prefer
-  "XLR5"), import "Data XLR5-XLR5" / "Jumper Schuko" from Cable.vwx when missing
-  (`LIBRARY_CABLE_STYLES`; the server finds the file, `tools.spotlight.cable_style_library`), set
+  "XLR5"), import "Data XLR5-XLR5" / "Jumper Schuko" / "Jumper Powercon True1" when missing
+  (`LIBRARY_CABLE_STYLES`; libraries in order: user libraries named "*verteiler*" / "*nyx*", then
+  Cable.vwx, `tools.spotlight.find_cable_style_libraries`; a file without the style is skipped), set
   it with `SetPluginStyle` before the fields and take its connector. A power cable with a style
   gets no look fields. Without any style the old behaviour stays (data "XLR5M", note). The
   imported style is journaled as op `resource` after the cables. Live 2026-11-28 (test26.vwx):

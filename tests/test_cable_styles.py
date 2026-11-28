@@ -196,3 +196,66 @@ def test_power_without_matching_style_and_no_library_style_keeps_the_look_fields
     assert out["cable_style"] is None
     c = d.cables()[-1]
     assert c not in d.style_set and "LineStyle" in d.objects[c]["fields"]
+
+
+# ---- several style libraries: the NYX library first, then Vectorworks' Cable.vwx ------------
+
+def library_import(d, files):
+    """import_resource stand-in: files = {path: {style name: (cable_type, connector)}}."""
+    def fake_import(path, name, type_code=16, new_name=None):
+        if name not in files.get(path, {}):
+            raise LookupError("%r is not in %s" % (name, path))
+        d.imports.append((path, name))
+        d.style(name, *files[path][name])
+        return {"name": name}
+    return fake_import
+
+
+def test_true1_style_comes_from_the_nyx_library(fake_vs, monkeypatch):
+    d, h, m = sdoc(fake_vs, styles=False)
+    files = {"NYX.vwx": {"Jumper Powercon True1": ("JumperCable", "NAC3FX-W and NAC3MX-W")},
+             "Cable.vwx": {"Jumper Schuko": ("JumperCable", "CEE 7/7")}}
+    monkeypatch.setattr(m, "import_resource", library_import(d, files))
+    box = d.add(86, "DistributorObject", {"Name": "HAN-16 6-way Plugbox", **{"OutputUUID%d" % n: ""
+                                                                            for n in range(1, 17)}},
+                (-3.27, 5.73, 0.025), "Lampen")
+    out = m.insert_power_cables(["uuid-%d" % box, "uuid-%d" % h["l1"]], connector="NAC3FX-W and NAC3MX-W",
+                                style_library=["NYX.vwx", "Cable.vwx"])
+    assert out["cable_style"] == "Jumper Powercon True1"
+    assert d.imports == [("NYX.vwx", "Jumper Powercon True1")]
+
+
+def test_a_library_without_the_style_is_skipped_for_the_next_one(fake_vs, monkeypatch):
+    d, h, m = sdoc(fake_vs, styles=False)
+    files = {"NYX.vwx": {}, "Cable.vwx": {"Data XLR5-XLR5": ("DataCable", "XLR5")}}
+    monkeypatch.setattr(m, "import_resource", library_import(d, files))
+    out = m.insert_data_cables(uu(h, "s", "l1"), style_library=["NYX.vwx", "Cable.vwx"])
+    assert out["cable_style"] == "Data XLR5-XLR5" and d.imports == [("Cable.vwx", "Data XLR5-XLR5")]
+
+
+def test_no_library_has_the_style_gives_a_note_not_an_error(fake_vs, monkeypatch):
+    d, h, m = sdoc(fake_vs, styles=False)
+    monkeypatch.setattr(m, "import_resource", library_import(d, {"NYX.vwx": {}, "Cable.vwx": {}}))
+    out = m.insert_data_cables(uu(h, "s", "l1"), style_library=["NYX.vwx", "Cable.vwx"])
+    assert out["cable_style"] is None and out["style_imported"] is None and out["created"]
+    assert any("style" in n.lower() for n in out["notes"])
+
+
+def test_the_server_lists_the_nyx_library_before_vectorworks_cable_library(monkeypatch):
+    from vwmcp.tools import spotlight
+    rows = [
+        {"library": "vectorworks", "folder": "Entertainment/Power/Kabel Werkzeug (Stile)", "name": "Cable",
+         "path": "APP/Cable.vwx"},
+        {"library": "vectorworks", "folder": "Entertainment/Power/Kabel Werkzeug", "name": "Data Cable",
+         "path": "APP/Data Cable.vwx"},
+        {"library": "user", "folder": "Favoriten", "name": "NYX Symbole v2026", "path": "U/NYX Symbole.vwx"},
+        {"library": "user", "folder": "Entertainment/Power/Stromverteiler", "name": "eigene_verteiler",
+         "path": "U/eigene_verteiler.vwx"},
+        {"library": "user", "folder": "Favoriten", "name": "Planköpfe", "path": "U/Planköpfe.vwx"},
+    ]
+    monkeypatch.setattr(spotlight.library, "find_library_files", lambda q="", limit=50, **kw: rows)
+    assert spotlight.find_cable_style_libraries() == [
+        "U/eigene_verteiler.vwx",        # name with "verteiler" first
+        "U/NYX Symbole.vwx",             # other NYX libraries next
+        "APP/Cable.vwx",                 # Vectorworks' style library last; "Data Cable" and Planköpfe never
+    ]

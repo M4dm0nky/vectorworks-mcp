@@ -66,7 +66,7 @@ before changing anything that touches Vectorworks.
   DMX cables between the SELECTED splitter and lamps. **Cable style first** (live 2026-11-28,
   VW 2026): both cable tools set a cable plug-in style on every cable (`vwlib._cable_styles` /
   `pick_cable_style` / `_resolve_cable_style`, import of "Data XLR5-XLR5" / "Jumper Schuko"
-  from Cable.vwx via `tools.spotlight.cable_style_library`); the style's connector is what
+  and the TRUE1 style, from the NYX library first, then Cable.vwx: `tools.spotlight.find_cable_style_libraries`); the style's connector is what
   makes Spotlight pick a stock cable (2026 DMX stock = "XLR5", not "XLR5M"). Live findings 2026-11-28
   (VW 2027 German): a cable is the plug-in object `CableObject` (CableType
   "DataCable", `StartConector` (sic), `EndConnector`, `StartObjectUUID` /

@@ -242,14 +242,24 @@ STYLE_DOC = ("Cable plug-in style (Resource Manager name) set on every new cable
              "connector; a missing standard style is imported from Vectorworks' Cable.vwx style library.")
 
 
-def cable_style_library() -> str | None:
-    """Path of Vectorworks' cable style library (Libraries/Entertainment/Power/
-    "Cable Tool (Styles)" or "Kabel Werkzeug (Stile)"/Cable.vwx), or None."""
-    for f in library.find_library_files("power cable", limit=200):
-        folder = f["folder"].lower()
-        if f["library"] == "vectorworks" and f["name"].lower() == "cable" and ("(stile)" in folder or "(styles)" in folder):
-            return f["path"]
-    return None
+def cable_style_library() -> list[str]:
+    """The style libraries for this server (tests replace this one, never the search)."""
+    return find_cable_style_libraries()
+
+
+def find_cable_style_libraries() -> list[str]:
+    """Libraries the cable tools import a missing cable style from, in this order: the
+    user's NYX distributor library (a user library .vwx whose name contains "verteiler" or
+    "nyx", e.g. Stromverteiler/eigene_verteiler.vwx from nyx-vectorworks; it carries the TRUE1
+    style), then Vectorworks' own Libraries/Entertainment/Power/"Cable Tool (Styles)" or
+    "Kabel Werkzeug (Stile)"/Cable.vwx. Empty when none is found."""
+    files = library.find_library_files("", limit=5000)
+    own = [f for f in files if f["library"] == "user"
+           and ("verteiler" in f["name"].lower() or "nyx" in f["name"].lower())]
+    own.sort(key=lambda f: ("verteiler" not in f["name"].lower(), f["path"]))
+    vw_lib = [f for f in files if f["library"] == "vectorworks" and f["name"].lower() == "cable"
+              and ("(stile)" in f["folder"].lower() or "(styles)" in f["folder"].lower())]
+    return [f["path"] for f in own + vw_lib]
 
 
 def _journal_cables(out: dict, tool: str, extra_ops: list[dict]) -> None:

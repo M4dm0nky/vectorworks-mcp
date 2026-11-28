@@ -22,7 +22,7 @@ def no_real_cable_style_library(monkeypatch):
     """The cable tools look for Vectorworks' Cable.vwx on disk; tests never see the real one
     (a test that needs a library path sets its own)."""
     from vwmcp.tools import spotlight
-    monkeypatch.setattr(spotlight, "cable_style_library", lambda: None)
+    monkeypatch.setattr(spotlight, "cable_style_library", lambda: [])
 
 
 @pytest.fixture

@@ -2442,8 +2442,11 @@ def reapply_fields(items):
 # definition (sub type 649) holding one CableObject; Vectorworks ships them in
 # Libraries/Entertainment/Power/Cable Tool (Styles)/Cable.vwx ("Kabel Werkzeug (Stile)").
 # Styles to import from that file when the document has none for the cable:
+# The TRUE1 style is not in Cable.vwx; the NYX library carries the user's "Jumper Powercon
+# True1" and is searched first (the server passes [NYX library, ..., Cable.vwx]).
 LIBRARY_CABLE_STYLES = {("DataCable", None): "Data XLR5-XLR5", ("DataCable", "XLR5"): "Data XLR5-XLR5",
-                        ("JumperCable", "CEE 7/7"): "Jumper Schuko"}
+                        ("JumperCable", "CEE 7/7"): "Jumper Schuko",
+                        ("JumperCable", "NAC3FX-W and NAC3MX-W"): "Jumper Powercon True1"}
 
 
 def _style_cable_fields(sd):
@@ -2495,15 +2498,21 @@ def pick_cable_style(styles, cable_type, connector=None, style=None):
 
 def _resolve_cable_style(cable_type, connector, style, style_library, notes):
     """(style dict or None, imported style name or None): the document's matching style,
-    else the library style from LIBRARY_CABLE_STYLES imported from `style_library`."""
+    else the library style from LIBRARY_CABLE_STYLES imported from the first of
+    `style_library` (one path or a list, searched in order) that holds it."""
     s = pick_cable_style(_cable_styles(), cable_type, connector, style)
     imported = None
-    if s is None and style_library:
-        want = style or LIBRARY_CABLE_STYLES.get((cable_type, connector))
-        if want:
-            import_resource(style_library, want)
+    libs = [style_library] if isinstance(style_library, str) else list(style_library or [])
+    want = style or LIBRARY_CABLE_STYLES.get((cable_type, connector))
+    if s is None and want:
+        for lib in libs:
+            try:
+                import_resource(lib, want)
+            except LookupError:          # not in this file (or no file): try the next library
+                continue
             imported = want
             s = pick_cable_style(_cable_styles(), cable_type, connector, want)
+            break
     if s is None:
         notes.append("no cable style for %s%s in the document: the cables get no style, so "
                      "Spotlight may pick no stock cable" % (cable_type, " / %s" % connector if connector else ""))
