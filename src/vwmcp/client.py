@@ -273,6 +273,10 @@ class Bridge:
             front = ""
             how = ("the 'MCP Listen' window is open in Vectorworks (the menu where you placed MCP Listen; "
                    "it runs requests while open, click Stop to hand Vectorworks back)")
+            combo = getattr(self.trigger, "hotkey_text", None)
+            if combo:
+                how = (f"the shortcut {combo} is assigned to 'MCP Run Job' in the workspace "
+                       "(Vectorworks must also be able to come to the front), or else " + how)
         else:
             how = "the 'MCP Run Job' menu command is in your workspace"
         return (f"Vectorworks did not pick up the job within {self.claim_timeout:g}s. Check that a "

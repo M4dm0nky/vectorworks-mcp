@@ -101,3 +101,13 @@ nor a config edit; `user_config.vw_version` becomes `VWMCP_VW_VERSION` and
 the registered tools. `--validate` runs the official schema check
 (`npx -y @anthropic-ai/mcpb validate`). The bridge is not part of the bundle
 install: `vw_doctor(fix=True)` puts it into the Vectorworks Plug-ins folder.
+
+## Windows trigger
+
+Windows has no menu hop. Assign a keyboard shortcut to **MCP Run Job** in the
+workspace editor and give the same combination to the server, either in the
+server's `env` (`"VWMCP_HOTKEY": "ctrl+alt+z"`) or as the first line of
+`~/.vwmcp/hotkey.txt` (`<VWMCP_HOME>/hotkey.txt`). The server then brings
+Vectorworks to the front, sends the keys and gives the focus back
+(`VWMCP_HOTKEY_RETURN_FOCUS=0` keeps Vectorworks in front). Without a hotkey,
+open **MCP Listen** as before.

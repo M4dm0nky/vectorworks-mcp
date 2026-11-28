@@ -26,6 +26,16 @@ before changing anything that touches Vectorworks.
 - `src/vwmcp/trigger.py`: macOS trigger: `osascript` → `run VectorScript` →
   `DoMenuTextByName('MCP Run Job', 0)`. Guards: not running, launched <30 s,
   previous Apple Event still pending after 10 s grace (= a dialog is open).
+  Windows: `WindowsHotkeyTrigger` (2026-11-28, live on VW 2027 German, 0.26-0.31 s
+  per job): the user assigns a shortcut to "MCP Run Job" in the workspace editor and
+  names it in `VWMCP_HOTKEY` or `<root>/hotkey.txt` (`ctrl+alt+z`); the server brings
+  the main window (class `Afx:*` of `Vectorworks<year>.exe`) to the front and sends the
+  keys with `SendInput`, then gives the focus back (`VWMCP_HOTKEY_RETURN_FOCUS=0`
+  disables). Findings: the menu bar is a BCGControlBar (no HMENU, nothing in UI
+  Automation); a posted WM_KEYDOWN does not fire the accelerator; SendInput with
+  Vectorworks in the foreground does. Disabled main window (modal dialog, incl. MCP
+  Listen) = silent no-op. All Win32 calls sit in `_Win32` (lazy ctypes, faked in
+  `tests/test_trigger_windows.py`). Without a hotkey: manual trigger + MCP Listen.
 - `src/vwmcp/vwlib.py`: helper library executed **inside** Vectorworks, sent with every
   typed tool call. **Must stay Python 3.9** (VW 2026 embeds 3.9.2): no `match`,
   no `X | Y`, stdlib only. `tests/test_calls.py` parses it with `feature_version=(3, 9)`.
@@ -306,9 +316,10 @@ Beta hardening:
       `VWMCP_APP` env var covers the app name.
 - [ ] Non-English VW: menu category names differ in README steps; check that
       `DoMenuTextByName` works with the English command name we create.
-- [ ] Windows trigger (none today; user runs MCP Run Job by hand). Design and
-      prior-art notes in `docs/windows-listener-notes.md`: a modal dialog with
-      `RegisterDialogForTimerEvents` polling the jobs folder ("MCP Listen").
+- [x] Windows trigger: hotkey trigger built 2026-11-28 (see trigger.py above; setup in
+      `docs/windows-listener-notes.md`). Still unverified live: the full server path
+      with `hotkey.txt`, focus return, and a minimized window. MCP Listen (modal
+      dialog polling the jobs folder) stays as the fallback.
 - [ ] `LDevice_*` functions: find real signatures (currently avoided).
 - [x] Stale `~/.vwmcp/results/*.json`: `vwmcp doctor --fix` removes them (2026-11-17).
 - [ ] Undo menu label: `vs.NameUndoEvent` has no visible effect; investigate.

@@ -3,8 +3,8 @@
 <!-- mcp-name: io.github.giorgiomoroder/vectorworks-mcp -->
 
 > **Beta.** Tested on Vectorworks 2026 (Update 3, English) and 2027 (32.1,
-> English and German) with Spotlight. Windows works through the MCP Listen
-> window and was tested on 2027 German only. Other versions and languages may
+> English and German) with Spotlight. Windows works through a keyboard shortcut
+> on MCP Run Job (or the MCP Listen window) and was tested on 2027 German only. Other versions and languages may
 > not work yet. Save
 > your file before asking for edits, and please
 > [report what you find](https://github.com/giorgiomoroder/vectorworks-mcp/issues/new/choose).
@@ -299,8 +299,17 @@ The MCP Listen trigger was live-tested on Windows 11 with Vectorworks 2027
 The `install-windows.ps1` / `uvx` route and the Claude Desktop config (including
 its `env` block) are untested, as are other Windows setups.
 
-Windows has no automatic trigger. Instead you open **MCP Listen** in
-Vectorworks, and it runs Claude's requests while its window is open.
+Windows has no menu hop, so there are two ways to trigger Vectorworks:
+
+- **Shortcut (recommended, no window to keep open).** In the workspace editor
+  (Tools > Workspaces > Edit Current Workspace > Menus; German: Extras >
+  Arbeitsumgebungen > Arbeitsumgebung bearbeiten > Menüs) assign a shortcut to
+  **MCP Run Job**, e.g. Ctrl+Alt+Z, and write the same combination (`ctrl+alt+z`)
+  into `%USERPROFILE%.vwmcphotkey.txt` or set `VWMCP_HOTKEY`. The server brings
+  Vectorworks to the front, presses the shortcut and gives the focus back
+  (`VWMCP_HOTKEY_RETURN_FOCUS=0` turns that off). `vwmcp doctor` checks the setting.
+- **MCP Listen (fallback).** You open **MCP Listen** in Vectorworks, and it runs
+  Claude's requests while its window is open (steps 3 and 4 below).
 
 1. Install [uv](https://docs.astral.sh/uv/) (`scripts/install-windows.ps1`
    does it if needed). Then run `powershell -ExecutionPolicy Bypass -File

@@ -151,3 +151,33 @@ Still open: `vw_screenshot`, `vw_list_documents`, `vw_switch_document` and
 is only available on macOS"). Windows
 users keep the modal dialog open for the whole session (explicit
 turn-taking). A non-modal trigger would need a native plug-in.
+
+## Hotkey trigger (2026-11-28)
+
+Findings, live on VW 2027 German / Windows 11:
+
+1. The menu bar is a BCGControlBar: no HMENU, nothing in UI Automation, so the
+   menu command cannot be invoked from outside.
+2. Posting WM_KEYDOWN/WM_KEYUP to the main window does not fire an accelerator.
+3. A workspace shortcut assigned to "MCP Run Job" does fire when the combination
+   is sent with `SendInput` while Vectorworks is the foreground window: 0.26-0.31 s
+   per job. Windows' foreground lock is lifted with an Alt tap plus
+   `AttachThreadInput` before `SetForegroundWindow`; keys are only sent once
+   Vectorworks really is in front, and never while Ctrl/Alt/Shift/Win is held.
+
+`WindowsHotkeyTrigger` (`src/vwmcp/trigger.py`) does this and then returns the
+focus to the previous window (`VWMCP_HOTKEY_RETURN_FOCUS=0` turns that off). A
+disabled main window (modal dialog, MCP Listen included) is left alone.
+
+Setup:
+
+1. In Vectorworks: Tools > Workspaces > Edit Current Workspace > Menus (German:
+   Extras > Arbeitsumgebungen > Arbeitsumgebung bearbeiten > Menüs), find
+   **MCP Run Job**, assign a free shortcut (e.g. Ctrl+Alt+Z). Standard
+   workspaces are read-only: duplicate one first.
+2. Tell the server: `VWMCP_HOTKEY=ctrl+alt+z` in the server's env, or put
+   `ctrl+alt+z` on the first line of `~/.vwmcp/hotkey.txt`
+   (`<VWMCP_HOME>/hotkey.txt`). Format: ctrl/alt/shift plus one letter, digit
+   or f1..f24.
+3. `vwmcp doctor` shows the `hotkey` check. Without a hotkey MCP Listen is
+   still needed.

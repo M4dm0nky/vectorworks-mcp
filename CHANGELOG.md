@@ -5,6 +5,15 @@ Dates are the day the batch was verified inside Vectorworks.
 
 ## Unreleased
 
+Windows
+
+- Automatic trigger: with a shortcut assigned to "MCP Run Job" in the workspace and
+  named in `VWMCP_HOTKEY` or `~/.vwmcp/hotkey.txt`, the server brings Vectorworks to
+  the front, sends the keys with `SendInput` and returns the focus (live on VW 2027
+  German, about 0.3 s per job). Silent while a modal dialog (MCP Listen) is open;
+  refuses while a modifier key is held. `vwmcp doctor` has a `hotkey` check and a
+  real Vectorworks check on Windows. MCP Listen stays the fallback.
+
 Dimensions
 
 - New tool `vw_dimension_position`: linear dimensions for the lamps on one

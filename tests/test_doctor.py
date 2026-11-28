@@ -63,7 +63,8 @@ def test_vectorworks_process(tmp_path):
     home = setup_home(tmp_path)
     assert "not running" in run(home, tmp_path / "r", uptime=lambda: None)["vectorworks"].detail
     assert run(home, tmp_path / "r", uptime=lambda: 5)["vectorworks"].ok is False
-    assert run(home, tmp_path / "r", platform="win32", uptime=lambda: None)["vectorworks"].ok is None
+    assert run(home, tmp_path / "r", platform="win32", uptime=lambda: None)["vectorworks"].ok is False
+    assert run(home, tmp_path / "r", platform="win32", uptime=lambda: 0.0)["vectorworks"].ok is True
 
 
 def test_runtime_stale_files_reported_and_fixed(tmp_path):

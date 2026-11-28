@@ -166,13 +166,35 @@ def check_claude_code(home: Path, vw_version: str = config.VW_VERSION) -> Check:
 
 
 def check_vectorworks(uptime: float | None, app_name: str, platform: str) -> Check:
+    if platform == "win32":
+        if uptime is None:
+            return Check("vectorworks", False, f"{app_name} is not running (no main window)",
+                         "Open Vectorworks with a document")
+        return Check("vectorworks", True, f"{app_name} is running")
     if platform != "darwin":
-        return Check("vectorworks", None, "process check only implemented on macOS")
+        return Check("vectorworks", None, "process check only implemented on macOS and Windows")
     if uptime is None:
         return Check("vectorworks", False, f"{app_name} is not running", "Open Vectorworks with a document")
     if uptime < 30:
         return Check("vectorworks", False, f"{app_name} launched {uptime:.0f}s ago; requests wait until 30s", "Wait a moment")
     return Check("vectorworks", True, f"{app_name} running for {uptime / 60:.0f} min")
+
+
+def check_hotkey(root: Path, environ=os.environ) -> Check:
+    """Windows: the shortcut assigned to 'MCP Run Job' that the trigger sends."""
+    from vwmcp.trigger import configured_hotkey, parse_hotkey
+
+    text = configured_hotkey(root, environ)
+    if text is None:
+        return Check(
+            "hotkey", None,
+            "no hotkey configured: requests need the MCP Listen window (set VWMCP_HOTKEY or write the "
+            f"combination into {Path(root) / 'hotkey.txt'} and assign it to 'MCP Run Job' in the workspace editor)")
+    try:
+        parse_hotkey(text)
+    except ValueError as e:
+        return Check("hotkey", False, str(e), "Use e.g. ctrl+alt+z (ctrl/alt/shift plus a letter, digit or f1..f24)")
+    return Check("hotkey", True, f"{text} (must be assigned to 'MCP Run Job' in the workspace)")
 
 
 def _older_than(folder: Path, pattern: str, age: float, now: float) -> list[Path]:
@@ -244,17 +266,22 @@ def run_checks(
             from vwmcp.trigger import mac_app_uptime
 
             uptime = lambda: mac_app_uptime(app_name)  # noqa: E731
+        elif platform == "win32":
+            from vwmcp.trigger import win_vectorworks_present
+
+            uptime = lambda: 0.0 if win_vectorworks_present() else None  # noqa: E731
         else:
             uptime = lambda: None  # noqa: E731
-    return [
+    checks = [
         check_version_choice(vw_version, environ, apps, _configured_versions(home, platform)),
         check_bridge(home, vw_version, platform, root),
         check_claude_desktop(home, platform, vw_version),
         check_claude_code(home, vw_version),
         check_vectorworks(uptime(), app_name, platform),
-        check_runtime(Path(root), now, fix),
-        check_log(Path(root), now),
     ]
+    if platform == "win32":
+        checks.append(check_hotkey(Path(root), environ))
+    return checks + [check_runtime(Path(root), now, fix), check_log(Path(root), now)]
 
 
 def format_report(checks: list[Check]) -> str:
