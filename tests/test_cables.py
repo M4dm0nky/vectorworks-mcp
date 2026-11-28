@@ -303,11 +303,21 @@ def test_insert_draws_the_cables_as_in_the_live_recipe(fake_vs):
 
 def test_insert_uses_the_first_empty_output_and_the_chosen_connector(fake_vs):
     d, h, m = doc(fake_vs)
-    d.objects[h["s"]]["fields"]["OutputUUID1"] = "other"
-    d.objects[h["s"]]["fields"]["OutputUUID2"] = "other2"
+    d.objects[h["s"]]["fields"]["OutputUUID1"] = "uuid-%d" % h["l2"]   # an object that exists
+    d.objects[h["s"]]["fields"]["OutputUUID2"] = "uuid-%d" % h["l3"]
     out = m.insert_data_cables(uu(h, "s", "l1"), connector="XLR3M")
     assert out["distributor"]["field"] == "OutputUUID3"
     assert d.objects[d.cables()[0]]["fields"]["StartConector"] == "XLR3M"
+
+
+def test_insert_reuses_an_output_whose_cable_was_deleted(fake_vs):
+    # Live 2026-11-28: deleting a cable by hand leaves its UUID in the splitter's output.
+    d, h, m = doc(fake_vs)
+    d.objects[h["s"]]["fields"]["OutputUUID1"] = "uuid-%d" % h["l2"]
+    d.objects[h["s"]]["fields"]["OutputUUID2"] = "uuid-999999"
+    out = m.insert_data_cables(uu(h, "s", "l1"))
+    assert out["distributor"] == {"uuid": "uuid-%d" % h["s"], "field": "OutputUUID2",
+                                  "before": "uuid-999999"}
 
 
 def test_insert_without_splitter_touches_no_splitter(fake_vs):
@@ -355,7 +365,7 @@ def test_insert_rolls_back_when_a_cable_fails(fake_vs):
 def test_insert_refuses_a_full_splitter_before_drawing(fake_vs):
     d, h, m = doc(fake_vs)
     for n in range(1, 17):
-        d.objects[h["s"]]["fields"]["OutputUUID%d" % n] = "c%d" % n
+        d.objects[h["s"]]["fields"]["OutputUUID%d" % n] = "uuid-%d" % h["l2"]
     with pytest.raises(RuntimeError, match="all 16 outputs"):
         m.insert_data_cables(uu(h, "s", "l1"))
     assert d.poly == [] and d.cables() == []

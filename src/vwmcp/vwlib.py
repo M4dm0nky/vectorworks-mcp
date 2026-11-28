@@ -2238,8 +2238,11 @@ def insert_data_cables(uuids=None, connector="XLR5M"):
         if r["start"] in by_uuid and pio_name(by_uuid[r["start"]]) == DISTRIBUTOR:
             dist_h = by_uuid[r["start"]]
             for n in range(1, 17):
-                if not _str(vs.GetRField(dist_h, DISTRIBUTOR, "OutputUUID%d" % n)).strip():
-                    dist_info = {"uuid": r["start"], "field": "OutputUUID%d" % n, "before": ""}
+                old = _str(vs.GetRField(dist_h, DISTRIBUTOR, "OutputUUID%d" % n)).strip()
+                # Live 2026-11-28: Spotlight does not clear the entry when the user deletes
+                # the cable, so an output whose cable no longer exists counts as free.
+                if not old or _is_nil(vs.GetObjectByUuid(old)):
+                    dist_info = {"uuid": r["start"], "field": "OutputUUID%d" % n, "before": old}
                     break
             else:
                 raise RuntimeError("all 16 outputs of the splitter are in use; nothing was drawn")
