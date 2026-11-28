@@ -1204,6 +1204,14 @@ Symbols get no `OutputUUIDn` / `FixtureAt_n_*` writes and no journal op; lamps s
 - Consequence: `vw_insert_data_cables` defaults to "XLR5M", which gets no part in a 2026 document
   like this one. It should take the connector from the document's DMX stock (`CablePart` records),
   as the power tool takes its connector from existing jumpers. Not changed yet.
+- Root cause (Michael): the cable **plug-in style**. test26.vwx had only the style "Jumper Powercon
+  True1" (folder "Powercon", `GetSymDefSubType` 649), so the hand-drawn DMX cables carried it.
+  Vectorworks ships the styles in `Bibliotheken/Entertainment/Power/Kabel Werkzeug (Stile)/Cable.vwx`
+  (72: "Data XLR5-XLR5", "Data XLR3-XLR3", "Data RJ45-RJ45", "Jumper Schuko", "Multi HAN-16 6-Way",
+  ...). Importing "Data XLR5-XLR5" and `vs.SetPluginStyle(h, "Data XLR5-XLR5")` (returns True) +
+  `RebuildCableParts` + `ResetObject` gave Kabeltyp "Datenkabel", connectors "XLR5" and the stock
+  parts on all six cables. The insert tools should set the matching style on every cable they draw
+  (import it from Cable.vwx when the document lacks it).
 
 ### Live run on VW 2026 with the output fix-up (2026-11-28)
 
