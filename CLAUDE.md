@@ -56,8 +56,8 @@ before changing anything that touches Vectorworks.
   from a zero point into a Lighting Device field (default User Field 6) through
   the same path as `vw_set_lighting_device_fields` (`_apply_device_updates`,
   journal op `fields`). Markers are Lighting Devices with Symbol Name
-  `Nullpunkt` / `Messpunkt`, read live 2026-11-28 on VW 2027 German; tool built
-  offline, live check pending (vs-notes "Measuring from a zero point").
+  `Nullpunkt` / `Messpunkt`, read live 2026-11-28 on VW 2027 German; tool live
+  the same day: preview, write, revert (vs-notes "Measuring from a zero point").
 - `src/vwmcp/lightwright.py` (2026-11-20, offline): `vw_lightwright_snapshot` /
   `vw_lightwright_patch`, Spotlight's Lightwright Data Exchange XML next to the
   `.vwx` (format from Gribiche64/vectorworks-bridge PROTOCOL.md): read without

@@ -22,7 +22,8 @@ Dimensions
   (numbered by distance from the zero). `reference` picks the zero or a
   measuring point, `write=False` previews. One revertible step; decimal comma
   follows the document. Patch fields (Channel, UniverseAddress ...) are refused.
-  Built offline, live check pending.
+  Live 2026-11-28 on VW 2027 German (Windows): preview, write, re-read and
+  revert on a 3-piece truss with 6 lamps, one Nullpunkt and two Messpunkte.
 
 Windows: MCP Listen
 

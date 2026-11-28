@@ -975,7 +975,10 @@ reverted; both censuses ended at their baselines.
 
 - Markers are ordinary Lighting Devices (read live on VW 2027 German): the Lighting
   Device field `Symbol Name` is exactly `Nullpunkt` or `Messpunkt`, `Position` is the
-  same as the lamps'. `vw_measure_position` (built offline, live check pending)
+  same as the lamps'. `vw_measure_position` (live 2026-11-28 on test.vwx: Messpunkte at 3,00 and
+  6,00 from the Nullpunkt, lamps 0,60 … 8,17; from Messpunkt 1 the Nullpunkt
+  reads -3,00; `Num2Str(1, 1.5)` gives the decimal comma; revert restored the
+  9 previous field values; `GetUnits()[3]` conversion to metres correct)
   projects every device's `GetSymLoc3D` on the position's axis (same axis as
   `dimension_position`) and writes the distance into a text field.
 - Units: `GetUnits()[3]` is document units per inch, so metres = units * 0.0254 / that.
