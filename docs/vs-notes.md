@@ -1044,6 +1044,44 @@ output with a hand-drawn cable, `vw_revert_last`.
   appeared at once. Not checked: whether the splitter's `FixtureAt_n_*` fields
   fill for scripted cables, a selection spanning layers.
 
+### Power cables from a plug box (2026-11-28)
+
+Live reads on VW 2027 German, test document (hand-drawn power cable from a plug
+box to a lamp, then a scripted one compared field by field):
+
+- Hand-drawn: `CableObject`, `CableType` "JumperCable", `StartConector` (sic) and
+  `EndConnector` "CEE 7/7" (Schuko), `StartObjectUUID` = plug box
+  (`DistributorObject`, `Name` "HAN-16 6-way Plugbox"), `EndObjectUUID` = lamp,
+  `Length` = path curve length, `Spare` 0.3 m.
+- The data-cable recipe (path, `ConvertToNURBS`, `CreateCustomObjectPath(
+  "CableObject", path, None)`, fields, `RebuildCableParts` "True", `ResetObject`)
+  also works for jumpers, but the cable keeps the DATA look unless these fields
+  are written (values of the hand-drawn one): `StartLabelsClass` "Cable-Jumper-Start
+  Label", `MiddleLabelsClass` "Cable-Jumper-Middle Label", `EndLabelsClass`
+  "Cable-Jumper-End Label", `TerminatorClass` "Cable-Jumper-Terminator", `LineStyle`
+  "2", `MarkerStart` "2", `MarkerStart_Angle` "0", `MarkerEnd` "0". With them and a
+  reset the scripted jumper matched the hand-drawn one in every compared field
+  except `Length` and the internal `__StartConnectorUUID`, which stays empty (not
+  an object in the document, cannot be derived).
+- What does NOT happen automatically for a scripted cable (verified: resetting
+  cable, plug box and lamp does not produce it): on the lamp, Lighting Device field
+  `Circuit Number` = "Output 1" (socket 1); on the plug box `OutputUUID<n>` = the
+  cable's uuid, `FixtureAt_<n>_Position` = the lamp's Position ("LX 1"),
+  `FixtureAt_<n>_UniverseAddress` = the lamp's UniverseAddress ("0/0"); also
+  `FixtureAt_<n>_UnitNumber` and `FixtureAt_<n>_Dimmer` (empty in the sample
+  because the lamp's Unit Number and Dimmer were empty). `vw_insert_power_cables`
+  writes all of these itself.
+- Stale entries: a socket whose `OutputUUID<n>` names a deleted cable counts as free.
+- No power cable stock existed in the test document, so `UsedParts` stays empty
+  there (`vw_list_cables` reports `without_part`).
+- Socket count: from the plug box `Name` / `Symbol` ("<n>-way", "<n> way"), else 16.
+
+Tool built offline; uses only `vs` calls the data-cable tool already uses, plus
+`GetRField` on `Symbol` (plug box), `Dimmer` and `Circuit Number` (lamp). Live
+check pending: all four modes on the test plot, a daisy chain, an occupied socket,
+`vw_revert_last`, whether the style fields from an existing jumper are picked up,
+that `FixtureAt_n_Dimmer` is the right field name for a lamp with a dimmer.
+
 ### Reading cables back (2026-11-28, `vw_list_cables`)
 
 `CableObject` parameters, all read with `GetRField(h, "CableObject", name)` as

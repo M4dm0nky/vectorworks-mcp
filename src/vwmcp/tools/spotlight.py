@@ -227,7 +227,7 @@ def vw_insert_data_cables(
     nearest to it, then lamp to lamp along the truss; without one it runs left to
     right, lamp to lamp. Lamps on one truss get cables routed up to the truss,
     along it and down again, otherwise straight lines. Pairs that already have a
-    data cable are skipped. Power cables are not handled. The cable length is
+    data cable are skipped. Power cables: vw_insert_power_cables. The cable length is
     written into the cable (Vectorworks does not compute it for scripted cables);
     a cable from a splitter is entered into its first free output. While the
     "MCP Listen" dialog is open new cables appear only after it is closed.
@@ -248,6 +248,75 @@ def vw_insert_data_cables(
             ops.append({"op": "fields", "uuid": d["uuid"], "record": "DistributorObject",
                         "before": {d["field"]: d["before"]}})
         app.get_journal().record(out["document"], "vw_insert_data_cables", ops)
+        app.refresh_objects(created)
+    return {**out, "written": bool(created)}
+
+
+@mcp.tool(annotations=WRITE)
+def vw_insert_power_cables(
+    uuids: Annotated[list[str] | None, Field(description=(
+        "UUIDs of the plug box and the lamps. Omit (default) to use the objects currently "
+        "selected in Vectorworks: exactly one plug box plus the lamps to power."))] = None,
+    mode: Annotated[Literal["left", "right", "center", "manual"], Field(description=(
+        "Which lamp goes on which socket. left: lamps left to right on the free sockets in "
+        "ascending order; right: right to left; center: lamps left of the plug box first, "
+        "nearest first, then those right of it, nearest first; manual: use `assignments`."))] = "left",
+    assignments: Annotated[list[dict[str, Any]] | None, Field(description=(
+        "Only for mode manual: [{\"socket\": 2, \"lamps\": [uuid, uuid]}, ...]. Several lamps "
+        "on one socket are daisy-chained, nearest to the plug box first. Lamps not listed "
+        "get no cable. With dry_run an empty list just reads the selection."))] = None,
+    sockets: Annotated[int | None, Field(description=(
+        "Number of sockets of the plug box, 1..16. Omit to read it from the plug box name "
+        "(\"6-way\"), else 16."))] = None,
+    connector: Annotated[str, Field(description=(
+        "Connector type written to both ends of every cable, default \"CEE 7/7\" (Schuko); "
+        "e.g. \"powerCON TRUE1\"."))] = "CEE 7/7",
+    dry_run: Annotated[bool, Field(description=(
+        "True only returns the plan (sockets, lamps left to right, assignment, cables, lengths) "
+        "and changes nothing; False (default) draws the cables and needs `document`."))] = False,
+    document: Annotated[str | None, Field(description=DOC)] = None,
+) -> dict:
+    """Draw power cables from a plug box's sockets to lamps as Spotlight jumper cables.
+
+    Works on the current selection when `uuids` is omitted: exactly one plug box
+    (distributor) plus lamps; markers and other objects are ignored. Modes: left
+    gives the lamps left to right the free sockets in ascending order, right does
+    the same from the right, center starts at the plug box and takes the lamps
+    left of it (nearest first) and then those right of it, manual takes
+    `assignments`. Several lamps on one socket are daisy-chained (plug box, first
+    lamp, next lamp, nearest to the plug box first). Occupied sockets (a cable still
+    exists) are skipped, pairs that already have a power cable are not drawn again.
+    Written: the cables (length included, look like the document's own jumper cables),
+    the plug box's OutputUUIDn and FixtureAt_n_* fields, and each lamp's Circuit
+    Number ("Output n"), which Vectorworks does not set for scripted cables. Spotlight
+    picks the stock cable when the document has a power cable stock. Undo with
+    vw_revert_last (restores lamps and plug box and deletes the cables). Returns
+    {document, position, axis_source, distributor: {uuid, label, sockets, used: [{socket,
+    cable_uuid, lamps}]}, lamps: [{uuid, label, unit_number, inst_type, x_m, circuit}] left to
+    right, mode, assignment: [{socket, lamps}], cables: [{socket, start, end, start_label,
+    end_label, length_m, exists, cable_uuid?}], unassigned, total_length_m, selection, notes,
+    written, created?}.
+    """
+    args: dict[str, Any] = {"uuids": uuids, "mode": mode, "assignments": assignments, "sockets": sockets}
+    if mode == "manual" and not assignments:
+        if not dry_run:
+            raise ToolError("mode manual needs `assignments`: [{\"socket\": n, \"lamps\": [uuid]}]")
+        args["assignments"] = []        # read-only look at the selection: lamps and sockets, nothing assigned
+    if dry_run:
+        return {**vw("plan_power_cables", **args), "written": False}
+    app.require_document(document)
+    out = vw("insert_power_cables", connector=connector, **args)
+    created = out["created"]
+    if created:
+        ops: list[dict] = [{"op": "created", "uuid": u} for u in created]
+        d = out.get("distributor")
+        if d:
+            ops.append({"op": "fields", "uuid": d["uuid"], "record": "DistributorObject",
+                        "before": d["before"]})
+        for lamp in out.get("lamps_written", []):
+            ops.append({"op": "fields", "uuid": lamp["uuid"], "record": "Lighting Device",
+                        "before": lamp["before"]})
+        app.get_journal().record(out["document"], "vw_insert_power_cables", ops)
         app.refresh_objects(created)
     return {**out, "written": bool(created)}
 

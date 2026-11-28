@@ -79,9 +79,21 @@ The user selects a splitter and its lamps in Vectorworks (or only lamps). First
 `length_m`, `exists`, `selection.ignored`). Then `vw_insert_data_cables(document=...)`
 draws it: lamps in order along the truss, cables routed up to the truss and down
 again, pairs that already have a data cable skipped, a splitter output filled.
-Markers (Nullpunkt, Messpunkt) are ignored; power cables are not handled. One
+Markers (Nullpunkt, Messpunkt) are ignored; power cables: see below (`vw_insert_power_cables`). One
 `vw_revert_last` step undoes it. Needs a selection, so ask the user to select first;
 pass `uuids` to name the objects instead.
+
+### Power cables from a plug box
+The user selects ONE plug box and the lamps to power. `vw_insert_power_cables(
+dry_run=True, mode=...)` shows `distributor.sockets`/`used`, `lamps` left to right
+with `x_m` from the box, `assignment` and `cables`. Modes: `left` / `right` (lamps
+left to right / right to left on the free sockets), `center` (lamps left of the
+box nearest first, then those right of it), `manual` with `assignments=[{"socket":
+2, "lamps": [uuid, ...]}]` (several lamps on a socket are daisy-chained, nearest
+to the box first; lamps not listed get no cable). Then the same call with
+`document=...` draws it, fills the plug box (OutputUUIDn, FixtureAt_n_*) and sets
+each lamp's Circuit Number "Output n". Occupied sockets and existing pairs are
+skipped. One `vw_revert_last` step undoes everything. Needs a selection (or `uuids`).
 
 To review what is in the drawing, `vw_list_cables(position=None)` (read-only):
 `strands` start at a splitter output and follow the cables lamp to lamp, with

@@ -2028,6 +2028,47 @@ DISTRIBUTOR = "DistributorObject"
 CABLE_TRUSS_SPARE_M = 0.25   # fallback height above the highest selected object
 
 
+def _cable_axis(axis):
+    """(a, b, u) of a truss axis: end points ordered smaller (x, y) first, unit vector."""
+    import math
+    a, b = [float(axis[0][0]), float(axis[0][1])], [float(axis[1][0]), float(axis[1][1])]
+    if (a[0], a[1]) > (b[0], b[1]):
+        a, b = b, a
+    length = math.hypot(b[0] - a[0], b[1] - a[1])
+    if length < 1e-9:
+        raise ValueError("truss axis has no length")
+    return a, b, ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+
+
+def _cable_route(s, e, a=None, u=None, truss_z=None):
+    """(points, length) of a cable from item s to item e (dicts with x, y, z).
+    With axis (a, u) and truss_z: s -> foot of s on the truss -> foot of e -> e,
+    feet that coincide with their neighbour dropped; otherwise straight."""
+    import math
+
+    def xyz(i):
+        return [float(i["x"]), float(i["y"]), float(i.get("z", 0.0))]
+
+    def dist(p, q):
+        return math.sqrt(sum((p[k] - q[k]) ** 2 for k in range(3)))
+
+    def foot(p):
+        t = (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]
+        return [a[0] + t * u[0], a[1] + t * u[1], float(truss_z)]
+
+    ps, pe = xyz(s), xyz(e)
+    pts = [ps]
+    if a is not None and truss_z is not None:
+        for f in (foot(ps), foot(pe)):
+            if dist(f, pts[-1]) > 1e-6:
+                pts.append(f)
+    if len(pts) > 1 and dist(pe, pts[-1]) <= 1e-6:
+        pts[-1] = pe
+    else:
+        pts.append(pe)
+    return pts, sum(dist(p, q) for p, q in zip(pts, pts[1:]))
+
+
 def cable_plan(items, axis=None, truss_z=None):
     """Order and route DMX cables between the selected objects. Pure.
     items: [{uuid, x, y, z, kind "distributor"|"lamp", label}]; axis: two XY
@@ -2057,13 +2098,7 @@ def cable_plan(items, axis=None, truss_z=None):
 
     a = b = u = None
     if axis is not None:
-        a, b = [float(axis[0][0]), float(axis[0][1])], [float(axis[1][0]), float(axis[1][1])]
-        if (a[0], a[1]) > (b[0], b[1]):
-            a, b = b, a
-        length = math.hypot(b[0] - a[0], b[1] - a[1])
-        if length < 1e-9:
-            raise ValueError("truss axis has no length")
-        u = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+        a, b, u = _cable_axis(axis)
 
         def coord(i):
             return (i["x"] - a[0]) * u[0] + (i["y"] - a[1]) * u[1]
@@ -2088,25 +2123,11 @@ def cable_plan(items, axis=None, truss_z=None):
             rest.remove(nxt)
             ordered.append(nxt)
 
-    def foot(p):
-        t = (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]
-        return [a[0] + t * u[0], a[1] + t * u[1], float(truss_z)]
-
     cables, total = [], 0.0
-    for s, e in zip(ordered, ordered[1:]):
-        ps, pe = xyz(s), xyz(e)
-        pts = [ps]
-        if axis is not None and truss_z is not None:
-            for f in (foot(ps), foot(pe)):
-                if dist(f, pts[-1]) > 1e-6:
-                    pts.append(f)
-        if len(pts) > 1 and dist(pe, pts[-1]) <= 1e-6:
-            pts[-1] = pe
-        else:
-            pts.append(pe)
-        length = sum(dist(p, q) for p, q in zip(pts, pts[1:]))
+    for s_, e_ in zip(ordered, ordered[1:]):
+        pts, length = _cable_route(s_, e_, a, u, truss_z)
         total += length
-        cables.append({"start": s["uuid"], "end": e["uuid"], "points": pts, "length": length})
+        cables.append({"start": s_["uuid"], "end": e_["uuid"], "points": pts, "length": length})
     return {"order": [i["uuid"] for i in ordered], "cables": cables, "total_length": total}
 
 
@@ -2142,16 +2163,26 @@ def _cable_selection(uuids):
     return handles
 
 
-def _data_cable_plan(uuids):
-    """(result dict, plan, handles by uuid) for plan_data_cables / insert_data_cables."""
-    items, ignored, by_uuid, notes = [], [], {}, []
+def _lamp_label(h):
+    """Unit number, else channel, else (unnumbered plot) the instrument type."""
+    return (_str(vs.GetRField(h, LD, "Unit Number")) or _str(vs.GetRField(h, LD, "Channel"))
+            or _str(vs.GetRField(h, LD, "Inst Type")))
+
+
+def _cable_objects(uuids, dist_label="Splitter"):
+    """Classify the selection for the cable tools: (items, ignored, by_uuid, n_dist,
+    positions). items: [{uuid, x, y, z, kind "distributor"|"lamp", label, plus for
+    lamps unit_number, inst_type, circuit, position, ua, dimmer}]; markers
+    and other objects go to ignored."""
+    items, ignored, by_uuid = [], [], {}
     n_dist = 0
     positions = set()
     for h in _cable_selection(uuids):
         plug = pio_name(h)
         u = h_uuid(h)
+        extra = {}
         if plug == DISTRIBUTOR:
-            label = _str(vs.GetRField(h, DISTRIBUTOR, "Name")) or "Splitter"
+            label = _str(vs.GetRField(h, DISTRIBUTOR, "Name")) or dist_label
             kind = "distributor"
             n_dist += 1
         elif plug == LD:
@@ -2159,16 +2190,28 @@ def _data_cable_plan(uuids):
             if symbol in (ZERO_SYMBOL, MARKER_SYMBOL):
                 ignored.append({"uuid": u, "type": symbol, "reason": "marker"})
                 continue
-            label = (_str(vs.GetRField(h, LD, "Unit Number")) or _str(vs.GetRField(h, LD, "Channel"))
-                     or _str(vs.GetRField(h, LD, "Inst Type")))   # unnumbered plot: at least the type
+            label = _lamp_label(h)
             kind = "lamp"
-            positions.add(_str(vs.GetRField(h, LD, "Position")))
+            position = _str(vs.GetRField(h, LD, "Position"))
+            positions.add(position)
+            extra = {"unit_number": _str(vs.GetRField(h, LD, "Unit Number")),
+                     "inst_type": _str(vs.GetRField(h, LD, "Inst Type")),
+                     "circuit": _str(vs.GetRField(h, LD, "Circuit Number")),
+                     "position": position,
+                     "ua": _str(vs.GetRField(h, LD, "UniverseAddress")),
+                     "dimmer": _str(vs.GetRField(h, LD, "Dimmer"))}
         else:
             ignored.append({"uuid": u, "type": plug or TYPE_NAMES.get(vs.GetTypeN(h), "Type %d" % vs.GetTypeN(h))})
             continue
         x, y, z = vs.GetSymLoc3D(h)
-        items.append({"uuid": u, "x": x, "y": y, "z": z, "kind": kind, "label": label})
+        items.append(dict({"uuid": u, "x": x, "y": y, "z": z, "kind": kind, "label": label}, **extra))
         by_uuid[u] = h
+    return items, ignored, by_uuid, n_dist, positions
+
+
+def _cable_routing(items, positions, notes):
+    """(axis, axis_source, truss_z, position) for the lamps' single Position, else
+    straight cables (and a note)."""
     position = axis = source = truss_z = None
     if len(positions) == 1 and "" not in positions:
         position = next(iter(positions))
@@ -2188,12 +2231,61 @@ def _data_cable_plan(uuids):
         notes.append("lamps are on several positions: straight cables, no truss routing")
     elif positions:
         notes.append("lamps have no Position: straight cables, no truss routing")
-    plan = cable_plan(items, axis=axis, truss_z=truss_z)
-    existing = set()
+    return axis, source, truss_z, position
+
+
+def _cables_of_type(cable_type):
+    """[{uuid, start, end}] of every CableObject of that CableType."""
+    out = []
     for h in all_objects("(PON='%s')" % CABLE):
-        if _str(vs.GetRField(h, CABLE, "CableType")) == "DataCable":
-            existing.add(frozenset((_str(vs.GetRField(h, CABLE, "StartObjectUUID")),
-                                    _str(vs.GetRField(h, CABLE, "EndObjectUUID")))))
+        if _str(vs.GetRField(h, CABLE, "CableType")) == cable_type:
+            out.append({"uuid": h_uuid(h), "start": _str(vs.GetRField(h, CABLE, "StartObjectUUID")),
+                        "end": _str(vs.GetRField(h, CABLE, "EndObjectUUID"))})
+    return out
+
+
+def _existing_cable_pairs(cable_type):
+    return set(frozenset((c["start"], c["end"])) for c in _cables_of_type(cable_type))
+
+
+def _draw_cable(layer_h, points, length, cable_type, connector, start_uuid, end_uuid, comma,
+                handles, style=()):
+    """Draw one CableObject (recipe live 2026-11-28) on the layer of layer_h, append
+    its handle to `handles` (the caller's rollback list) and return it. `style`:
+    extra (field, value) pairs written before the reset."""
+    layer = _str(vs.GetLName(vs.GetLayer(layer_h)))
+    if layer and layer != _str(vs.GetLName(vs.ActLayer())):
+        _activate_layer(layer)
+    vs.BeginPoly3D()
+    for pt in points:
+        vs.Add3DPt((pt[0], pt[1], pt[2]))
+    vs.EndPoly3D()
+    poly = vs.LNewObj()
+    if _is_nil(poly):
+        raise RuntimeError("the cable path was not created")
+    path = vs.ConvertToNURBS(poly, False)
+    h = vs.CreateCustomObjectPath(CABLE, path, None)
+    if _is_nil(h):
+        raise RuntimeError("Spotlight created no cable")
+    handles.append(h)
+    base = (("CableType", cable_type), ("StartConector", connector), ("EndConnector", connector),
+            ("StartObjectUUID", start_uuid), ("EndObjectUUID", end_uuid),
+            ("Length", _cable_length_text(length, comma)))
+    # Live 2026-11-28: with RebuildCableParts the reset lets Spotlight pick the stock
+    # cable (Length + Spare -> UsedParts, LengthPartsTotal); without it the parts stay empty.
+    for field, value in base + tuple(style) + (("RebuildCableParts", "True"),):
+        vs.SetRField(h, CABLE, field, value)
+    vs.ResetObject(h)
+    return h
+
+
+def _data_cable_plan(uuids):
+    """(result dict, plan, handles by uuid) for plan_data_cables / insert_data_cables."""
+    items, ignored, by_uuid, n_dist, positions = _cable_objects(uuids)
+    notes = []
+    axis, source, truss_z, position = _cable_routing(items, positions, notes)
+    plan = cable_plan(items, axis=axis, truss_z=truss_z)
+    existing = _existing_cable_pairs("DataCable")
     label_of = dict((i["uuid"], i["label"]) for i in items)
     kind_of = dict((i["uuid"], i["kind"]) for i in items)
     to_m = _doc_to_m()
@@ -2250,31 +2342,8 @@ def insert_data_cables(uuids=None, connector="XLR5M"):
     handles, created = [], []
     try:
         for r, p in todo:
-            layer = _str(vs.GetLName(vs.GetLayer(by_uuid[r["start"]])))
-            if layer and layer != _str(vs.GetLName(vs.ActLayer())):
-                _activate_layer(layer)
-            vs.BeginPoly3D()
-            for pt in p["points"]:
-                vs.Add3DPt((pt[0], pt[1], pt[2]))
-            vs.EndPoly3D()
-            poly = vs.LNewObj()
-            if _is_nil(poly):
-                raise RuntimeError("the cable path was not created")
-            path = vs.ConvertToNURBS(poly, False)
-            h = vs.CreateCustomObjectPath(CABLE, path, None)
-            if _is_nil(h):
-                raise RuntimeError("Spotlight created no cable")
-            handles.append(h)
-            for field, value in (("CableType", "DataCable"), ("StartConector", connector),
-                                 ("EndConnector", connector), ("StartObjectUUID", r["start"]),
-                                 ("EndObjectUUID", r["end"]),
-                                 ("Length", _cable_length_text(p["length"], comma)),
-                                 # Live 2026-11-28: with this switch the reset lets Spotlight
-                                 # pick the stock cable (Length + Spare -> UsedParts,
-                                 # LengthPartsTotal); without it the parts stay empty.
-                                 ("RebuildCableParts", "True")):
-                vs.SetRField(h, CABLE, field, value)
-            vs.ResetObject(h)
+            h = _draw_cable(by_uuid[r["start"]], p["points"], p["length"], "DataCable", connector,
+                            r["start"], r["end"], comma, handles)
             cu = h_uuid(h)
             created.append(cu)
             r["cable_uuid"] = cu
@@ -2293,6 +2362,272 @@ def insert_data_cables(uuids=None, connector="XLR5M"):
             _activate_layer(prev_layer)
     result["created"] = created
     result["distributor"] = dist_info if created and dist_info is not None else None
+    return result
+
+
+# ---- power cables from a plug box -----------------------------------------------------
+# Tool built offline 2026-11-28 from live findings (VW 2027 German): a hand-drawn power
+# cable is a CableObject with CableType JumperCable from the plug box (a
+# DistributorObject) to a lamp. Scripted cables keep the DATA look unless the jumper
+# style fields below are written too; Vectorworks' own cable tool also writes the lamp's
+# Circuit Number and the plug box's OutputUUIDn / FixtureAt_n_* fields, which scripted
+# cables do not get.
+POWER_CABLE = "JumperCable"
+POWER_STYLE = (("StartLabelsClass", "Cable-Jumper-Start Label"),
+               ("MiddleLabelsClass", "Cable-Jumper-Middle Label"),
+               ("EndLabelsClass", "Cable-Jumper-End Label"),
+               ("TerminatorClass", "Cable-Jumper-Terminator"),
+               ("LineStyle", "2"), ("MarkerStart", "2"), ("MarkerStart_Angle", "0"),
+               ("MarkerEnd", "0"))
+MAX_SOCKETS = 16
+
+
+def _socket_count(name, symbol="", default=MAX_SOCKETS):
+    """Number of sockets from the plug box Name or Symbol ("6-way", "4 Way"), else 16."""
+    import re
+    for text in (name, symbol):
+        m = re.search(r"(?<!\d)(\d+)[\s-]*way", _str(text), re.I)
+        if m and int(m.group(1)) >= 1:
+            return int(m.group(1))
+    return default
+
+
+def power_plan(distributor, lamps, mode, assignments=None, sockets=6, used=None, axis=None,
+               truss_z=None):
+    """Assign lamps to the sockets of a plug box and route the cables. Pure.
+    distributor {uuid, x, y, z, label}; lamps [{uuid, x, y, z, label}]; used
+    {socket: cable uuid} for sockets that already carry a cable. Coordinates run
+    along the axis like cable_plan (no axis: x, then y); "left" is smaller.
+    mode "left": lamps left to right get the free sockets in ascending order;
+    "right": right to left; "center": first the lamps left of the plug box, nearest
+    first, then those right of it (a lamp at the box's coordinate counts as right),
+    nearest first; "manual": assignments [{socket, lamps: [uuid]}], lamps not named
+    stay uncabled (unassigned; an empty list assigns nothing). Several lamps on one socket are daisy-chained: plug
+    box -> first lamp -> next lamp, ordered by increasing distance from the plug box
+    along the axis ("away from the plug box"; on both sides still nearest first).
+    Returns {sockets, used, assignment, cables, unassigned, lamps_left_to_right,
+    offsets: {uuid: distance along the axis from the plug box}}."""
+    used = dict(used or {})
+    if mode not in ("left", "right", "center", "manual"):
+        raise ValueError("mode must be left, right, center or manual (got %r)" % (mode,))
+    if not lamps:
+        raise ValueError("no lamps among the selected objects; select lamps (and a plug box)")
+    a = u = None
+    if axis is not None:
+        a, _b, u = _cable_axis(axis)
+
+        def coord(i):
+            return (float(i["x"]) - a[0]) * u[0] + (float(i["y"]) - a[1]) * u[1]
+    else:
+        def coord(i):
+            return float(i["x"])
+
+    box_c = coord(distributor)
+    ordered = sorted(lamps, key=lambda i: (coord(i), float(i["x"]), float(i["y"])))
+    box_name = distributor.get("label") or "plug box"
+    free = [n for n in range(1, int(sockets) + 1) if n not in used]
+    chains = []
+    if mode != "manual":
+        if mode == "left":
+            seq = ordered
+        elif mode == "right":
+            seq = ordered[::-1]
+        else:
+            seq = [l for l in ordered if coord(l) < box_c - 1e-9][::-1] + \
+                  [l for l in ordered if coord(l) >= box_c - 1e-9]
+        if len(seq) > len(free):
+            raise ValueError("%d lamps but only %d free sockets on %s" % (len(seq), len(free), box_name))
+        chains = [(n, [l]) for n, l in zip(free, seq)]
+    else:
+        if assignments is None:
+            raise ValueError("mode manual needs assignments: [{socket, lamps: [uuid]}]")
+        by_id = dict((l["uuid"], l) for l in lamps)
+        seen_sockets, seen_lamps = set(), set()
+        for entry in assignments:
+            n, ids = entry.get("socket"), entry.get("lamps") or []
+            if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= sockets:
+                raise ValueError("socket %r is outside 1..%d" % (n, sockets))
+            if n in seen_sockets:
+                raise ValueError("socket %d is listed twice" % n)
+            seen_sockets.add(n)
+            if n in used:
+                raise ValueError("socket %d is already occupied by a cable" % n)
+            if not ids:
+                raise ValueError("socket %d has no lamps" % n)
+            for lid in ids:
+                if lid not in by_id:
+                    raise ValueError("unknown lamp %s on socket %d (not among the selected lamps)" % (lid, n))
+                if lid in seen_lamps:
+                    raise ValueError("lamp %s is on two sockets" % lid)
+                seen_lamps.add(lid)
+            chain = sorted((by_id[i] for i in ids), key=lambda l: (abs(coord(l) - box_c), coord(l)))
+            chains.append((n, chain))
+        chains.sort(key=lambda c: c[0])
+    cables, assigned = [], set()
+    for n, chain in chains:
+        prev = distributor
+        for l in chain:
+            pts, length = _cable_route(prev, l, a, u, truss_z)
+            cables.append({"socket": n, "start": prev["uuid"], "end": l["uuid"], "points": pts,
+                           "length": length})
+            assigned.add(l["uuid"])
+            prev = l
+    return {"sockets": int(sockets), "used": sorted(used),
+            "assignment": [{"socket": n, "lamps": [l["uuid"] for l in chain]} for n, chain in chains],
+            "cables": cables,
+            "unassigned": [l["uuid"] for l in ordered if l["uuid"] not in assigned],
+            "lamps_left_to_right": [l["uuid"] for l in ordered],
+            "offsets": dict((l["uuid"], coord(l) - box_c) for l in ordered)}
+
+
+def _power_cable_plan(uuids, mode, assignments, sockets):
+    """(result dict, plan, handles by uuid, lamp items by uuid) for plan_ / insert_power_cables."""
+    notes = []
+    items, ignored, by_uuid, n_dist, positions = _cable_objects(uuids, "Plugbox")
+    if n_dist != 1:
+        raise ValueError("select exactly one plug box and the lamps (%d plug boxes selected)" % n_dist)
+    box = next(i for i in items if i["kind"] == "distributor")
+    lamps = [i for i in items if i["kind"] == "lamp"]
+    dh = by_uuid[box["uuid"]]
+    if sockets is None:
+        n_sock = _socket_count(box["label"], _str(vs.GetRField(dh, DISTRIBUTOR, "Symbol")))
+    else:
+        n_sock = int(sockets)
+        if not 1 <= n_sock <= MAX_SOCKETS:
+            raise ValueError("sockets must be between 1 and %d" % MAX_SOCKETS)
+    used = {}
+    for n in range(1, n_sock + 1):
+        cu = _str(vs.GetRField(dh, DISTRIBUTOR, "OutputUUID%d" % n)).strip()
+        if cu and not _is_nil(vs.GetObjectByUuid(cu)):   # stale entries count as free (live 2026-11-28)
+            used[n] = cu
+    axis, source, truss_z, position = _cable_routing(items, positions, notes)
+    plan = power_plan(box, lamps, mode, assignments=assignments, sockets=n_sock, used=used,
+                      axis=axis, truss_z=truss_z)
+    jumpers = _cables_of_type(POWER_CABLE)
+    existing = set(frozenset((c["start"], c["end"])) for c in jumpers)
+    by_start = {}
+    for c in jumpers:
+        by_start.setdefault(c["start"], []).append(c)
+    ends = dict((c["uuid"], c["end"]) for c in jumpers)
+
+    def name_of(u):
+        h = vs.GetObjectByUuid(u)
+        return "?" if _is_nil(h) else (_lamp_label(h) or "?")
+
+    used_rows = []
+    for n in sorted(used):
+        labels, cur, seen = [], ends.get(used[n]), set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            labels.append(name_of(cur))
+            nxt = [c for c in by_start.get(cur, []) if c["end"] not in seen]
+            cur = nxt[0]["end"] if nxt else None
+        used_rows.append({"socket": n, "cable_uuid": used[n], "lamps": labels})
+    lamp_by_uuid = dict((i["uuid"], i) for i in lamps)
+    label_of = dict((i["uuid"], i["label"]) for i in items)
+    to_m = _doc_to_m()
+    cables = []
+    for c in plan["cables"]:
+        cables.append({"socket": c["socket"], "start": c["start"], "end": c["end"],
+                       "start_label": label_of[c["start"]], "end_label": label_of[c["end"]],
+                       "length_m": round(c["length"] * to_m, 4),
+                       "exists": frozenset((c["start"], c["end"])) in existing})
+    if any(c["exists"] for c in cables):
+        notes.append("pairs that already have a power cable are skipped")
+    lamp_rows = []
+    for u in plan["lamps_left_to_right"]:
+        i = lamp_by_uuid[u]
+        lamp_rows.append({"uuid": u, "label": i["label"], "unit_number": i["unit_number"],
+                          "inst_type": i["inst_type"], "circuit": i["circuit"],
+                          "x_m": round(plan["offsets"][u] * to_m, 4)})
+    result = {"document": current_document(), "position": position, "axis_source": source,
+              "distributor": {"uuid": box["uuid"], "label": box["label"], "sockets": n_sock,
+                              "used": used_rows},
+              "lamps": lamp_rows, "mode": mode,
+              "assignment": plan["assignment"], "cables": cables, "unassigned": plan["unassigned"],
+              "total_length_m": round(sum(c["length_m"] for c in cables if not c["exists"]), 4),
+              "selection": {"distributors": 1, "lamps": len(lamps), "ignored": ignored},
+              "notes": notes}
+    return result, plan, by_uuid, lamp_by_uuid
+
+
+def plan_power_cables(uuids=None, mode="left", assignments=None, sockets=None):
+    """Read-only: which lamp goes on which socket of the selected plug box, and the
+    cables that would be drawn (see power_plan for the modes). total_length_m counts
+    only cables still to be drawn. Writes nothing."""
+    return _power_cable_plan(uuids, mode, assignments, sockets)[0]
+
+
+def _power_style(cable_type=POWER_CABLE):
+    """The eight look fields of a jumper cable: those of an existing cable of that
+    type in the document (so its cable preferences win), else the live constants."""
+    for h in all_objects("(PON='%s')" % CABLE):
+        if _str(vs.GetRField(h, CABLE, "CableType")) == cable_type:
+            return tuple((f, _str(vs.GetRField(h, CABLE, f)) or d) for f, d in POWER_STYLE)
+    return POWER_STYLE
+
+
+@_keep_selection
+def insert_power_cables(uuids=None, mode="left", assignments=None, sockets=None, connector="CEE 7/7"):
+    """Draw power cables (CableType JumperCable) from the selected plug box to the
+    lamps (recipe live 2026-11-28 plus the jumper style fields). Pairs that already
+    have a power cable are skipped. Per drawn socket: the plug box gets OutputUUIDn
+    and FixtureAt_n_Position/UniverseAddress/UnitNumber/Dimmer (from the first lamp),
+    each lamp gets Circuit Number "Output n". Cables go on the layer of the plug box.
+    All-or-nothing; the selection is unchanged. Returns the plan plus created (cable
+    uuids), distributor ({uuid, before: {field: old}} or None), lamps_written
+    ([{uuid, before: {"Circuit Number": old}}])."""
+    connector = _str(connector).strip()
+    if not connector:
+        raise ValueError("connector must not be empty")
+    result, plan, by_uuid, lamp_items = _power_cable_plan(uuids, mode, assignments, sockets)
+    todo = [(r, p) for r, p in zip(result["cables"], plan["cables"]) if not r["exists"]]
+    comma = "," in _str(vs.Num2Str(1, 1.5))
+    box_uuid = result["distributor"]["uuid"]
+    dh = by_uuid[box_uuid]
+    style = _power_style() if todo else ()
+    prev_layer = _str(vs.GetLName(vs.ActLayer()))
+    handles, created, box_before, lamp_before = [], [], {}, {}
+
+    def set_box(field, value):
+        if field not in box_before:
+            box_before[field] = _str(vs.GetRField(dh, DISTRIBUTOR, field))
+        vs.SetRField(dh, DISTRIBUTOR, field, value)
+
+    try:
+        for r, p in todo:
+            h = _draw_cable(dh, p["points"], p["length"], POWER_CABLE, connector, r["start"],
+                            r["end"], comma, handles, style)
+            cu = h_uuid(h)
+            created.append(cu)
+            r["cable_uuid"] = cu
+            n, lamp = r["socket"], lamp_items[r["end"]]
+            if r["start"] == box_uuid:
+                set_box("OutputUUID%d" % n, cu)
+                for suffix, value in (("Position", lamp["position"]), ("UniverseAddress", lamp["ua"]),
+                                      ("UnitNumber", lamp["unit_number"]), ("Dimmer", lamp["dimmer"])):
+                    set_box("FixtureAt_%d_%s" % (n, suffix), value)
+            if r["end"] not in lamp_before:
+                lamp_before[r["end"]] = {"Circuit Number": lamp["circuit"]}
+                _write_fields(by_uuid[r["end"]], LD, {"Circuit Number": "Output %d" % n})
+        if box_before:
+            vs.ResetObject(dh)
+    except Exception:
+        for h in handles:
+            vs.DelObject(h)
+        for u, before in lamp_before.items():
+            _write_fields(by_uuid[u], LD, before)
+        if box_before:
+            for field, old in box_before.items():
+                vs.SetRField(dh, DISTRIBUTOR, field, old)
+            vs.ResetObject(dh)
+        raise
+    finally:
+        if prev_layer and prev_layer != _str(vs.GetLName(vs.ActLayer())):
+            _activate_layer(prev_layer)
+    result["created"] = created
+    result["distributor"] = ({"uuid": box_uuid, "before": box_before} if created and box_before else None)
+    result["lamps_written"] = [{"uuid": u, "before": b} for u, b in lamp_before.items()]
     return result
 
 

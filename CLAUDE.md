@@ -82,6 +82,32 @@ before changing anything that touches Vectorworks.
   check pending): all `CableObject`s grouped into strands (splitter output, then
   cable by cable via end -> start), stock-cable pick list `parts`, `without_part`;
   read-only, no new `vs.*` calls.
+- `vwlib.power_plan` (pure) / `plan_power_cables` / `insert_power_cables` +
+  `vw_insert_power_cables` (tool built offline 2026-11-28, live check pending):
+  power cables from the SELECTED plug box (one `DistributorObject`) to lamps.
+  Live findings 2026-11-28 (VW 2027 German): a hand-drawn power cable is a
+  `CableObject` with `CableType` "JumperCable", `StartConector`/`EndConnector`
+  "CEE 7/7" (Schuko), `StartObjectUUID` = plug box, `EndObjectUUID` = lamp,
+  `Spare` 0.3 m. The data-cable recipe works, but a scripted cable keeps the DATA
+  look unless eight style fields are written too (`StartLabelsClass`
+  "Cable-Jumper-Start Label", Middle/End likewise, `TerminatorClass`
+  "Cable-Jumper-Terminator", `LineStyle` "2", `MarkerStart` "2",
+  `MarkerStart_Angle` "0", `MarkerEnd` "0"); the tool copies them from an existing
+  JumperCable of the document (its preferences win), else uses these constants.
+  Vectorworks' own cable tool also writes, and a scripted cable does NOT (a reset
+  of cable, box and lamp does not produce it): lamp `Circuit Number` "Output n";
+  plug box `OutputUUIDn` (cable uuid) and `FixtureAt_n_Position` /
+  `_UniverseAddress` / `_UnitNumber` / `_Dimmer` (from the first lamp of the
+  socket). The tool writes all of them (Circuit Number on every lamp of the socket,
+  daisy-chained ones too; revert op `fields`, records "DistributorObject" and
+  "Lighting Device"). The internal `__StartConnectorUUID` stays empty (not an
+  object in the document, not derivable). A socket whose `OutputUUIDn` names a
+  deleted cable counts as free. Socket count from the plug box name/symbol
+  ("<n>-way", fallback 16, `sockets=` overrides). Modes left / right / center /
+  manual (several lamps on a socket are daisy-chained, nearest to the box first).
+  Shares helpers with the data tool (`_cable_objects`, `_cable_routing`,
+  `_draw_cable`, `_cable_route`). Notes: vs-notes "Power cables from a plug box
+  (2026-11-28)".
 - `src/vwmcp/measure.py` + `vwlib.measure_plan` / `measure_position`
   (2026-11-28): `vw_measure_position` writes each device's signed distance (metres)
   from a zero point into a Lighting Device field (default User Field 6) through
