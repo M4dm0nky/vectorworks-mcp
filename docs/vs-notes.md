@@ -986,3 +986,43 @@ reverted; both censuses ended at their baselines.
   contains "," in a German document; the server writes the value the same way.
 - Live check to run: preview on LX 1 against the numbers read from the plan, then a
   write to User Field 6, a re-read and `vw_revert_last`.
+
+## Cables (2026-11-28)
+
+Live findings in the main session (VW 2027 German, test document); the tool
+`vw_insert_data_cables` was built offline from them and still needs its own live check.
+
+- A Spotlight cable is the plug-in object `CableObject`. A hand-drawn DMX cable has
+  `CableType` "DataCable", `StartConector` "XLR5M" (sic, one n), `EndConnector`,
+  `StartObjectUUID` / `EndObjectUUID` (the connected objects), `StartObjectPort` "-1",
+  `Length` = exactly the path's curve length (`vs.HLength(vs.GetCustomObjectPath(h))`)
+  and `Spare` "0.3m" (default, not part of Length).
+- Scripted creation works and the object regenerates: `BeginPoly3D`, `Add3DPt((x, y, z))`
+  per vertex (absolute document coordinates), `EndPoly3D`, `path = ConvertToNURBS(LNewObj(),
+  False)`, `h = CreateCustomObjectPath("CableObject", path, None)`, `SetRField` for the
+  fields, `Length` as "2,6661m" (document decimal separator), `ResetObject(h)`. The object
+  sits at the first vertex, the stored path is relative. Document units were metres.
+- A splitter is `DistributorObject` (`OutputUUID1`..`16` = uuid of the cable on that output,
+  `Name`, `Symbol`). Whether its `FixtureAt_n_*` fields fill after writing `OutputUUIDn` is
+  unverified.
+- Lamps and the markers Nullpunkt / Messpunkt are Lighting Devices; markers never get cables.
+- With the modal "MCP Listen" dialog open new cables appear only after it is closed; with
+  the hotkey trigger they appear at once.
+
+What did not work:
+
+- `ResetObject` under the Listen dialog does not regenerate the cable until the dialog closes.
+- `DoMenuTextByName("Calculate Cable Lengths", 0)` answers "menu command not contained" and
+  raises the Script Errors alert.
+- Vectorworks does not compute `Length` or `OutputUUIDn` for scripted cables: `Length` stays
+  0 and the splitter output stays empty, so the tool writes both.
+- Not to be used: `vs.NurbsCurveGetNumPieces`, `DoMenuTextByName` with cable command names,
+  any `vs.*Cable*` function (one of them raised the modal Script Errors alert).
+
+Design of the tool: the length is written in metres with an explicit "m" whatever the document
+units are (the field parses unit marks), found by the plan's polyline length. Order and routing
+are pure (`vwlib.cable_plan`, tested): splitter first, nearest lamp end, lamp to lamp along the
+truss axis; cables go A, foot of A on the truss, foot of B, B. The truss height is the centre z of
+the truss piece or position object (`_extent3d`), else the highest selected object plus 0.25 m.
+Live check to run: dry run on a splitter and three lamps, draw, compare Length and the splitter
+output with a hand-drawn cable, `vw_revert_last`.

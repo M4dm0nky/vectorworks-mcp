@@ -65,7 +65,7 @@ TOOL_GROUPS = {
         "vw_list_lighting_devices", "vw_set_lighting_device_fields", "vw_list_positions",
         "vw_lighting_device_report", "vw_insert_lighting_devices", "vw_mvr_check",
         "vw_import_hookup", "vw_lightwright_snapshot", "vw_lightwright_patch",
-        "vw_measure_position",
+        "vw_measure_position", "vw_insert_data_cables",
     ],
     "stage": [
         "vw_insert_truss_run", "vw_insert_truss_path", "vw_list_truss", "vw_insert_hoists", "vw_list_hoists",

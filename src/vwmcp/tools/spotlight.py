@@ -206,6 +206,52 @@ def vw_measure_position(
             "written": write, "axis_source": data["axis_source"], "count": len(rows), "rows": rows}
 
 
+@mcp.tool(annotations=WRITE)
+def vw_insert_data_cables(
+    uuids: Annotated[list[str] | None, Field(description=(
+        "UUIDs of the splitter and lamps to connect. Omit (default) to use the objects currently "
+        "selected in Vectorworks; select a splitter and lamps, or only lamps, first."))] = None,
+    connector: Annotated[str, Field(description=(
+        "Connector type written to both ends of every cable, default \"XLR5M\" (5-pin DMX); "
+        "\"XLR3M\" for 3-pin."))] = "XLR5M",
+    dry_run: Annotated[bool, Field(description=(
+        "True only returns the planned chain (order, lengths, cables that already exist) and "
+        "changes nothing; False (default) draws the cables and needs `document`."))] = False,
+    document: Annotated[str | None, Field(description=DOC)] = None,
+) -> dict:
+    """Draw DMX data cables between the selected splitter and lamps as Spotlight cable objects.
+
+    Works on the current selection when `uuids` is omitted (select a splitter and
+    lamps, or only lamps); markers (Nullpunkt, Messpunkt) and other objects are
+    ignored. Order: with a splitter the chain starts at it and runs to the lamp end
+    nearest to it, then lamp to lamp along the truss; without one it runs left to
+    right, lamp to lamp. Lamps on one truss get cables routed up to the truss,
+    along it and down again, otherwise straight lines. Pairs that already have a
+    data cable are skipped. Power cables are not handled. The cable length is
+    written into the cable (Vectorworks does not compute it for scripted cables);
+    a cable from a splitter is entered into its first free output. While the
+    "MCP Listen" dialog is open new cables appear only after it is closed.
+    Undo with vw_revert_last. Returns {document, position, axis_source, selection:
+    {distributors, lamps, ignored}, order: [{uuid, kind, label}], cables: [{start,
+    end, start_label, end_label, length_m, exists, cable_uuid?}], total_length_m,
+    notes, written, created: [uuid], distributor: {uuid, field, before} or null}.
+    """
+    if dry_run:
+        return {**vw("plan_data_cables", uuids=uuids), "written": False}
+    app.require_document(document)
+    out = vw("insert_data_cables", uuids=uuids, connector=connector)
+    created = out["created"]
+    if created:
+        ops: list[dict] = [{"op": "created", "uuid": u} for u in created]
+        d = out.get("distributor")
+        if d:
+            ops.append({"op": "fields", "uuid": d["uuid"], "record": "DistributorObject",
+                        "before": {d["field"]: d["before"]}})
+        app.get_journal().record(out["document"], "vw_insert_data_cables", ops)
+        app.refresh_objects(created)
+    return {**out, "written": bool(created)}
+
+
 @mcp.tool(annotations=READ)
 def vw_list_positions(
     include_devices: Annotated[bool, Field(description=(

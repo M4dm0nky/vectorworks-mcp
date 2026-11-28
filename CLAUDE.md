@@ -61,6 +61,23 @@ before changing anything that touches Vectorworks.
   standard's soft goods class is "Scenery-Soft Goods" (a record format named
   "Soft Goods" exists once that plug-in was used, and classes cannot share
   a record's name).
+- `vwlib.cable_plan` / `plan_data_cables` / `insert_data_cables` +
+  `vw_insert_data_cables` (tool built offline 2026-11-28, live check pending):
+  DMX cables between the SELECTED splitter and lamps. Live findings 2026-11-28
+  (VW 2027 German): a cable is the plug-in object `CableObject` (CableType
+  "DataCable", `StartConector` (sic), `EndConnector`, `StartObjectUUID` /
+  `EndObjectUUID`, `StartObjectPort` "-1", `Length` = curve length, `Spare`
+  "0.3m" not included). Scripted creation works: `BeginPoly3D` / `Add3DPt` /
+  `EndPoly3D`, `ConvertToNURBS(LNewObj(), False)`, `CreateCustomObjectPath(
+  "CableObject", path, None)`, `SetRField` the fields, `ResetObject`; Vectorworks
+  does not compute `Length` for a scripted cable, so the tool writes it (metres,
+  4 decimals, document decimal separator). A splitter is `DistributorObject`
+  (`OutputUUID1..16`, not filled for scripted cables: the tool writes the cable
+  uuid into the first empty one; revert op `fields` with record
+  `DistributorObject`). Never use `NurbsCurveGetNumPieces`, `DoMenuTextByName`
+  with cable command names or any `vs.*Cable*` (Script Errors alert). Whether
+  the splitter's `FixtureAt_n_*` fields fill is unverified. Notes: vs-notes
+  "Cables (2026-11-28)".
 - `src/vwmcp/measure.py` + `vwlib.measure_plan` / `measure_position`
   (2026-11-28): `vw_measure_position` writes each device's signed distance (metres)
   from a zero point into a Lighting Device field (default User Field 6) through

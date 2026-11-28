@@ -2019,6 +2019,275 @@ def measure_position(position, reference="Nullpunkt"):
             "rows": rows}
 
 
+# ---- DMX data cables ----------------------------------------------------------------
+# Tool built offline 2026-11-28 from live findings (VW 2027 German): a Spotlight
+# cable is the plug-in object CableObject, a splitter is DistributorObject.
+# Vectorworks computes neither Length nor OutputUUIDn for a scripted cable.
+CABLE = "CableObject"
+DISTRIBUTOR = "DistributorObject"
+CABLE_TRUSS_SPARE_M = 0.25   # fallback height above the highest selected object
+
+
+def cable_plan(items, axis=None, truss_z=None):
+    """Order and route DMX cables between the selected objects. Pure.
+    items: [{uuid, x, y, z, kind "distributor"|"lamp", label}]; axis: two XY
+    points (the truss) or None; truss_z: height of the truss run.
+    With an axis, lamps are ordered along it; a splitter starts the chain at the
+    lamp end nearest to it, then lamp to lamp in that direction. Without a
+    splitter the chain runs left to right (smaller x, then y, first). Without an
+    axis it is a nearest-neighbour chain starting at the splitter (or at the
+    lamp with the smallest x, then y). With axis and truss_z every cable runs
+    A -> foot of A on the truss -> foot of B -> B, otherwise straight.
+    Returns {order: [uuid], cables: [{start, end, points, length}], total_length}."""
+    import math
+    dists = [i for i in items if i["kind"] == "distributor"]
+    lamps = [i for i in items if i["kind"] == "lamp"]
+    if len(dists) > 1:
+        raise ValueError("select exactly one splitter or none (%d splitters selected)" % len(dists))
+    if len(items) < 2:
+        raise ValueError("select at least two objects (a splitter and lamps, or lamps only)")
+    if not lamps:
+        raise ValueError("no lamps among the selected objects; select lamps (and a splitter)")
+
+    def xyz(i):
+        return [float(i["x"]), float(i["y"]), float(i.get("z", 0.0))]
+
+    def dist(p, q):
+        return math.sqrt(sum((p[k] - q[k]) ** 2 for k in range(3)))
+
+    a = b = u = None
+    if axis is not None:
+        a, b = [float(axis[0][0]), float(axis[0][1])], [float(axis[1][0]), float(axis[1][1])]
+        if (a[0], a[1]) > (b[0], b[1]):
+            a, b = b, a
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length < 1e-9:
+            raise ValueError("truss axis has no length")
+        u = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+
+        def coord(i):
+            return (i["x"] - a[0]) * u[0] + (i["y"] - a[1]) * u[1]
+
+        ordered = sorted(lamps, key=lambda i: (coord(i), i["x"], i["y"]))
+        if dists:
+            d = coord(dists[0])
+            if abs(d - coord(ordered[-1])) < abs(d - coord(ordered[0])):
+                ordered.reverse()
+            ordered = [dists[0]] + ordered
+    else:
+        rest = list(lamps)
+        if dists:
+            ordered = [dists[0]]
+        else:
+            first = min(rest, key=lambda i: (i["x"], i["y"]))
+            rest.remove(first)
+            ordered = [first]
+        while rest:
+            here = xyz(ordered[-1])
+            nxt = min(rest, key=lambda i: (dist(here, xyz(i)), i["x"], i["y"]))
+            rest.remove(nxt)
+            ordered.append(nxt)
+
+    def foot(p):
+        t = (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]
+        return [a[0] + t * u[0], a[1] + t * u[1], float(truss_z)]
+
+    cables, total = [], 0.0
+    for s, e in zip(ordered, ordered[1:]):
+        ps, pe = xyz(s), xyz(e)
+        pts = [ps]
+        if axis is not None and truss_z is not None:
+            for f in (foot(ps), foot(pe)):
+                if dist(f, pts[-1]) > 1e-6:
+                    pts.append(f)
+        if len(pts) > 1 and dist(pe, pts[-1]) <= 1e-6:
+            pts[-1] = pe
+        else:
+            pts.append(pe)
+        length = sum(dist(p, q) for p, q in zip(pts, pts[1:]))
+        total += length
+        cables.append({"start": s["uuid"], "end": e["uuid"], "points": pts, "length": length})
+    return {"order": [i["uuid"] for i in ordered], "cables": cables, "total_length": total}
+
+
+def _cable_length_text(length_doc, decimal_comma):
+    """The Length parameter of a CableObject: metres with 4 decimals and the
+    document's decimal separator (live 2026-11-28: "2,6661m" in a German document)."""
+    text = "%.4f" % (float(length_doc) * _doc_to_m())
+    return (text.replace(".", ",") if decimal_comma else text) + "m"
+
+
+def _cable_position_z(position):
+    """Height (centre z) of the first truss piece or position object named
+    `position`, or None."""
+    for h in all_objects("(T=86)"):
+        plug = pio_name(h)
+        if plug not in POSITION_PLUGINS:
+            continue
+        hit = _str(vs.GetRField(h, plug, POSITION_PLUGINS[plug])) == position
+        if not hit and plug == "TrussItem":
+            hit = _str(vs.GetRField(h, plug, "TrussSystem")) == position
+        if hit:
+            ext = _extent3d(h)
+            if ext:
+                return ext["center"][2]
+    return None
+
+
+def _cable_selection(uuids):
+    handles = [handle(u) for u in uuids] if uuids else [vs.GetObjectByUuid(u) for u in _selected_uuids()]
+    if not handles:
+        raise LookupError("nothing is selected in Vectorworks; select a splitter and lamps, or "
+                          "only lamps, or pass uuids")
+    return handles
+
+
+def _data_cable_plan(uuids):
+    """(result dict, plan, handles by uuid) for plan_data_cables / insert_data_cables."""
+    items, ignored, by_uuid, notes = [], [], {}, []
+    n_dist = 0
+    positions = set()
+    for h in _cable_selection(uuids):
+        plug = pio_name(h)
+        u = h_uuid(h)
+        if plug == DISTRIBUTOR:
+            label = _str(vs.GetRField(h, DISTRIBUTOR, "Name")) or "Splitter"
+            kind = "distributor"
+            n_dist += 1
+        elif plug == LD:
+            symbol = _str(vs.GetRField(h, LD, "Symbol Name"))
+            if symbol in (ZERO_SYMBOL, MARKER_SYMBOL):
+                ignored.append({"uuid": u, "type": symbol, "reason": "marker"})
+                continue
+            label = (_str(vs.GetRField(h, LD, "Unit Number")) or _str(vs.GetRField(h, LD, "Channel")))
+            kind = "lamp"
+            positions.add(_str(vs.GetRField(h, LD, "Position")))
+        else:
+            ignored.append({"uuid": u, "type": plug or TYPE_NAMES.get(vs.GetTypeN(h), "Type %d" % vs.GetTypeN(h))})
+            continue
+        x, y, z = vs.GetSymLoc3D(h)
+        items.append({"uuid": u, "x": x, "y": y, "z": z, "kind": kind, "label": label})
+        by_uuid[u] = h
+    position = axis = source = truss_z = None
+    if len(positions) == 1 and "" not in positions:
+        position = next(iter(positions))
+        try:
+            found = _position_axis(position)
+        except LookupError as e:
+            found = None
+            notes.append("no axis: %s" % e)
+        if found is not None:
+            axis, source = (found[0], found[1]), found[2]
+            truss_z = _cable_position_z(position)
+            if truss_z is None and items:
+                truss_z = max(i["z"] for i in items) + CABLE_TRUSS_SPARE_M / _doc_to_m()
+                notes.append("truss height unknown: cables run %.2f m above the highest "
+                             "selected object" % CABLE_TRUSS_SPARE_M)
+    elif len(positions) > 1:
+        notes.append("lamps are on several positions: straight cables, no truss routing")
+    elif positions:
+        notes.append("lamps have no Position: straight cables, no truss routing")
+    plan = cable_plan(items, axis=axis, truss_z=truss_z)
+    existing = set()
+    for h in all_objects("(PON='%s')" % CABLE):
+        if _str(vs.GetRField(h, CABLE, "CableType")) == "DataCable":
+            existing.add(frozenset((_str(vs.GetRField(h, CABLE, "StartObjectUUID")),
+                                    _str(vs.GetRField(h, CABLE, "EndObjectUUID")))))
+    label_of = dict((i["uuid"], i["label"]) for i in items)
+    kind_of = dict((i["uuid"], i["kind"]) for i in items)
+    to_m = _doc_to_m()
+    cables = []
+    for c in plan["cables"]:
+        cables.append({"start": c["start"], "end": c["end"], "start_label": label_of[c["start"]],
+                       "end_label": label_of[c["end"]], "length_m": round(c["length"] * to_m, 4),
+                       "exists": frozenset((c["start"], c["end"])) in existing})
+    if any(c["exists"] for c in cables):
+        notes.append("pairs that already have a data cable are skipped")
+    result = {"document": current_document(), "position": position, "axis_source": source,
+              "selection": {"distributors": n_dist, "lamps": len(items) - n_dist, "ignored": ignored},
+              "order": [{"uuid": u, "kind": kind_of[u], "label": label_of[u]} for u in plan["order"]],
+              "cables": cables,
+              "total_length_m": round(sum(c["length_m"] for c in cables), 4), "notes": notes}
+    return result, plan, by_uuid
+
+
+def plan_data_cables(uuids=None):
+    """Read-only: the DMX cable chain for the given objects or, without uuids,
+    the current selection (a splitter and lamps, or lamps only; markers and
+    other objects are listed under selection.ignored). Writes nothing."""
+    return _data_cable_plan(uuids)[0]
+
+
+@_keep_selection
+def insert_data_cables(uuids=None, connector="XLR5M"):
+    """Draw the planned DMX data cables as Spotlight CableObjects (recipe live
+    2026-11-28). Pairs that already have a data cable are skipped. A cable that
+    starts at a splitter is entered into its first empty OutputUUIDn. The cables
+    go on the layer of their start object. All-or-nothing; the selection is
+    unchanged afterwards. Returns the plan plus created (cable uuids) and
+    distributor ({uuid, field, before} or None)."""
+    connector = _str(connector).strip()
+    if not connector:
+        raise ValueError("connector must not be empty")
+    result, plan, by_uuid = _data_cable_plan(uuids)
+    todo = [(r, p) for r, p in zip(result["cables"], plan["cables"]) if not r["exists"]]
+    comma = "," in _str(vs.Num2Str(1, 1.5))
+    dist_info, dist_h = None, None
+    for r, p in todo:
+        if r["start"] in by_uuid and pio_name(by_uuid[r["start"]]) == DISTRIBUTOR:
+            dist_h = by_uuid[r["start"]]
+            for n in range(1, 17):
+                if not _str(vs.GetRField(dist_h, DISTRIBUTOR, "OutputUUID%d" % n)).strip():
+                    dist_info = {"uuid": r["start"], "field": "OutputUUID%d" % n, "before": ""}
+                    break
+            else:
+                raise RuntimeError("all 16 outputs of the splitter are in use; nothing was drawn")
+    prev_layer = _str(vs.GetLName(vs.ActLayer()))
+    handles, created = [], []
+    try:
+        for r, p in todo:
+            layer = _str(vs.GetLName(vs.GetLayer(by_uuid[r["start"]])))
+            if layer and layer != _str(vs.GetLName(vs.ActLayer())):
+                _activate_layer(layer)
+            vs.BeginPoly3D()
+            for pt in p["points"]:
+                vs.Add3DPt((pt[0], pt[1], pt[2]))
+            vs.EndPoly3D()
+            poly = vs.LNewObj()
+            if _is_nil(poly):
+                raise RuntimeError("the cable path was not created")
+            path = vs.ConvertToNURBS(poly, False)
+            h = vs.CreateCustomObjectPath(CABLE, path, None)
+            if _is_nil(h):
+                raise RuntimeError("Spotlight created no cable")
+            handles.append(h)
+            for field, value in (("CableType", "DataCable"), ("StartConector", connector),
+                                 ("EndConnector", connector), ("StartObjectUUID", r["start"]),
+                                 ("EndObjectUUID", r["end"]),
+                                 ("Length", _cable_length_text(p["length"], comma))):
+                vs.SetRField(h, CABLE, field, value)
+            vs.ResetObject(h)
+            cu = h_uuid(h)
+            created.append(cu)
+            r["cable_uuid"] = cu
+            if dist_info is not None and r["start"] == dist_info["uuid"]:
+                vs.SetRField(dist_h, DISTRIBUTOR, dist_info["field"], cu)
+                vs.ResetObject(dist_h)
+    except Exception:
+        for h in handles:
+            vs.DelObject(h)
+        if dist_info is not None and dist_h is not None:
+            vs.SetRField(dist_h, DISTRIBUTOR, dist_info["field"], dist_info["before"])
+            vs.ResetObject(dist_h)
+        raise
+    finally:
+        if prev_layer and prev_layer != _str(vs.GetLName(vs.ActLayer())):
+            _activate_layer(prev_layer)
+    result["created"] = created
+    result["distributor"] = dist_info if created and dist_info is not None else None
+    return result
+
+
 # ---- lighting devices -------------------------------------------------------------
 # A Lighting Device is made the way Spotlight's insertion tool does it (live
 # 2026-11-17): place the fixture symbol, select it, run the "Convert to

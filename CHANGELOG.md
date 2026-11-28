@@ -34,6 +34,19 @@ Dimensions
   Live 2026-11-28 on VW 2027 German (Windows): preview, write, re-read and
   revert on a 3-piece truss with 6 lamps, one Nullpunkt and two Messpunkte.
 
+Cables
+
+- New tool `vw_insert_data_cables` (built offline 2026-11-28, live check pending):
+  draws DMX data cables (Spotlight `CableObject`) between the selected splitter
+  (`DistributorObject`) and lamps, or lamps only. The chain starts at the splitter,
+  goes to the nearest lamp end, then lamp to lamp along the truss; without a
+  splitter it runs left to right. Cables run up to the truss, along it and down
+  again (straight without a truss). Pairs that already have a data cable are
+  skipped. The length is written into the cable (Vectorworks does not compute it
+  for scripted cables) and a splitter cable is entered into the first free
+  `OutputUUIDn`. `dry_run=True` only plans. One `vw_revert_last` step, which also
+  clears the splitter output.
+
 Windows: MCP Listen
 
 - `vw_list_documents` works on Windows: it lists the active document only (read

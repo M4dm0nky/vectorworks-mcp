@@ -73,6 +73,16 @@ the distances in metres; then `vw_measure_position(position, reference=
 (one `vw_revert_last` step). Distances are signed; `references` in the result
 lists what the position offers.
 
+### DMX cables between selected objects
+The user selects a splitter and its lamps in Vectorworks (or only lamps). First
+`vw_insert_data_cables(dry_run=True)`: show the chain (`order`, `cables` with
+`length_m`, `exists`, `selection.ignored`). Then `vw_insert_data_cables(document=...)`
+draws it: lamps in order along the truss, cables routed up to the truss and down
+again, pairs that already have a data cable skipped, a splitter output filled.
+Markers (Nullpunkt, Messpunkt) are ignored; power cables are not handled. One
+`vw_revert_last` step undoes it. Needs a selection, so ask the user to select first;
+pass `uuids` to name the objects instead.
+
 ### Channel hookup from a spreadsheet
 1. Ask for a `.csv`/`.tsv` export of the sheet (first row = headers).
 2. `vw_import_hookup(path, key="channel")` (dry run): show the user the
